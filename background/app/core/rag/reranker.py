@@ -18,6 +18,7 @@ from typing import Any
 
 from loguru import logger
 
+from app.infrastructure.llm import siliconflow
 from app.models.schemas import RetrievalResult
 
 # 中文检索场景默认用 BGE 系列精排模型，与项目使用的 bge 向量模型同源
@@ -40,7 +41,11 @@ class Reranker:
         :param max_length: 拼接后序列的最大长度（BGE 精排模型上限 512）
         :param batch_size: 推理批大小
         """
-        self._model_name = model_name or os.getenv("RERANK_MODEL", DEFAULT_MODEL)
+        self._remote = bool(os.getenv("RERANK_API_KEY", "").strip()) and not model_name
+        if self._remote:
+            self._model_name = os.getenv("SILICONFLOW_RERANK_MODEL") or siliconflow.RERANK_MODEL
+        else:
+            self._model_name = model_name or os.getenv("RERANK_MODEL", DEFAULT_MODEL)
         self._device = device or os.getenv("RERANK_DEVICE") or None
         self._max_length = max_length
         self._batch_size = batch_size
@@ -104,11 +109,12 @@ class Reranker:
             values = raw.tolist() if hasattr(raw, "tolist") else list(raw)
             return [float(v) for v in values]
 
-        try:
+        if self._remote:
+            scores = await siliconflow.rerank_scores(
+                query, [doc.content for doc in documents], self._model_name
+            )
+        else:
             scores = await asyncio.to_thread(_sync_predict)
-        except Exception as e:
-            logger.exception("CrossEncoder 推理失败: {}", e)
-            raise RuntimeError(f"重排序失败: {e}") from e
 
         if len(scores) != len(documents):
             raise RuntimeError("重排序分数数量与文档数量不一致")

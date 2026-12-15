@@ -16,6 +16,7 @@ from app.core.rag.reranker import reranker
 from app.core.rag.retriever import _BM25Index
 from app.infrastructure.database.models import Chunk, Document, Knowledge, Question
 from app.infrastructure.database.session import get_session_context
+from app.infrastructure.llm import siliconflow
 from app.infrastructure.vectordb.milvus_client import MilvusManager
 from app.models.schemas import RetrievalResult
 
@@ -40,7 +41,11 @@ class RetrievalService:
         self._indexed = {}
         # Only report availability confirmed by this process; after restart it is unknown.
         self._document_index_status = {}
-        self.model_name = os.getenv('EMBEDDING_MODEL', 'BAAI/bge-small-zh-v1.5')
+        self._remote_embed = bool(os.getenv('EMBED_API_KEY', '').strip())
+        if self._remote_embed:
+            self.model_name = os.getenv('SILICONFLOW_EMBED_MODEL') or siliconflow.EMBED_MODEL
+        else:
+            self.model_name = os.getenv('EMBEDDING_MODEL', 'BAAI/bge-small-zh-v1.5')
 
     def document_index_status(self, document_id):
         return self._document_index_status.get(document_id, 'unknown')
@@ -51,7 +56,8 @@ class RetrievalService:
                 self._document_index_status[document_id] = status
 
     def _collection(self, knowledge_id):
-        digest = hashlib.sha256(f'{knowledge_id}:{self.model_name}'.encode()).hexdigest()[:32]
+        model = f'siliconflow:{self.model_name}' if self._remote_embed else self.model_name
+        digest = hashlib.sha256(f'{knowledge_id}:{model}'.encode()).hexdigest()[:32]
         return f'kb_{digest}'
 
     def _get_manager(self):
@@ -65,6 +71,8 @@ class RetrievalService:
         return self._manager
 
     async def _embed(self, texts):
+        if self._remote_embed:
+            return await siliconflow.embed(texts, self.model_name)
         async with self._model_lock:
             if self._model is None:
                 from sentence_transformers import SentenceTransformer
