@@ -22,7 +22,7 @@ class ChatRequest(BaseModel):
     conversation_id: str | None = Field(default=None, description="会话 ID")
     question: str | None = Field(default=None, description="用户问题")
     enable_search: bool = Field(default=True, description="是否启用检索")
-    mode: str = Field(default="question", description="模式：question 或 interview")
+    mode: str = Field(default="question", description="question 知识问答，coach 复习教练，interview 使用独立面试接口")
 
 
 class DocumentUploadResponse(BaseModel):

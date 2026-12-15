@@ -1,43 +1,34 @@
 # -*- coding: utf-8 -*-
-"""
-聊天服务：基于 LangChain 实现 RAG 对话流水线。
-
-流程：用户提问 → Milvus 与 BM25 检索并通过 RRF 融合 →
-     LangChain 构建 Prompt → MiMo LLM 流式生成 → SSE 推送前端
-"""
+"""知识问答与复习教练共用会话鉴权、历史、引用、消息持久化和 SSE。"""
 
 from __future__ import annotations
 
 import json
 import uuid
-from typing import Any
+from collections.abc import AsyncIterator
+from contextlib import aclosing
 
 from fastapi.responses import StreamingResponse
 from langchain_core.messages import AIMessage, HumanMessage
 from langchain_core.output_parsers import StrOutputParser
 from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
 from loguru import logger
-from sqlalchemy import and_, select
+from sqlalchemy import select, update
 
-from app.services.retrieval_service import retrieval_service
 from app.infrastructure.database.models import Conversation, Knowledge, Message
 from app.infrastructure.database.session import get_session_context
 from app.infrastructure.llm.config import (
     NOT_CONFIGURED_HINT,
+    LLMConfig,
     build_chat_model,
     resolve_llm_config,
 )
 from app.models.schemas import RetrievalResult
+from app.services.coach_service import CoachError, run_coach
+from app.services.coach_tools import CoachTools
+from app.services.retrieval_service import retrieval_service
 
 
-# ==================== LLM 初始化 ====================
-# 配置解析统一走 app.infrastructure.llm.config，避免各处重复读环境变量：
-# 用户级配置优先，服务端 .env 兜底。
-
-
-# ==================== Prompt 模板 ====================
-
-# 知识问答 Prompt
 QA_SYSTEM_PROMPT = """你是一位严谨的 AI 知识助手。请根据以下检索到的参考资料回答用户问题。
 
 要求：
@@ -81,11 +72,25 @@ def _build_context_block(results: list[RetrievalResult]) -> str:
     return "\n\n".join(lines)
 
 
-# ==================== 聊天服务 ====================
+async def _stream_question(
+    config: LLMConfig, history: list[Message], question: str, contexts: list[RetrievalResult]
+) -> AsyncIterator[str]:
+    prompt = ChatPromptTemplate.from_messages([
+        ("system", QA_SYSTEM_PROMPT),
+        MessagesPlaceholder(variable_name="chat_history"),
+        ("human", "{question}"),
+    ])
+    chain = prompt | build_chat_model(config, streaming=True) | StrOutputParser()
+    async for chunk in chain.astream({
+        "context": _build_context_block(contexts),
+        "chat_history": _get_chat_history(history),
+        "question": question,
+    }):
+        yield chunk
 
 
 class ChatService:
-    """聊天服务：基于 LangChain 的 RAG 对话。"""
+    """认证后的每次请求只访问当前会话所属知识库。"""
 
     async def handle_chat(
         self,
@@ -96,91 +101,61 @@ class ChatService:
         mode: str = "question",
     ) -> StreamingResponse:
         """处理聊天请求，返回 SSE 流式响应。"""
-        if mode != "question":
+        if mode not in {"question", "coach"}:
             raise ValueError("模拟面试由 interview_service 管理，请使用面试接口")
 
         async def event_generator():
             try:
-                # ── 1. 验证对话归属 ──
                 async with get_session_context() as session:
-                    conv_result = await session.execute(
-                        select(Conversation).where(Conversation.id == conversation_id)
-                    )
-                    conversation = conv_result.scalar_one_or_none()
-                    if not conversation:
-                        yield self._sse_error("对话不存在")
-                        return
-
-                    # 校验归属
-                    kb_result = await session.execute(
-                        select(Knowledge).where(
-                            and_(
-                                Knowledge.id == conversation.knowledge_id,
-                                Knowledge.user_id == user_id,
-                            )
+                    knowledge_id = await session.scalar(
+                        select(Knowledge.id).join(Conversation).where(
+                            Conversation.id == conversation_id, Knowledge.user_id == user_id
                         )
                     )
-                    knowledge = kb_result.scalar_one_or_none()
-                    if not knowledge:
-                        yield self._sse_error("无权访问该对话")
+                    if not knowledge_id:
+                        yield self._sse_error("对话不存在")
                         return
-
-                    # ── 2. 加载历史消息 ──
-                    msg_result = await session.execute(
-                        select(Message)
-                        .where(Message.conversation_id == conversation_id)
-                        .order_by(Message.created_at)
+                    recent = await session.scalars(
+                        select(Message).where(
+                            Message.conversation_id == conversation_id,
+                            Message.role.in_(["user", "assistant"]),
+                        )
+                        .order_by(Message.created_at.desc())
+                        .limit(20)
                     )
-                    db_messages = list(msg_result.scalars().all())
+                    db_messages = list(reversed(recent.all()))
 
-                # ── 3. 保存用户消息 ──
-                await self._save_message(conversation_id, "user", question)
-
-                # ── 4. RAG 检索 ──
-                contexts: list[RetrievalResult] = []
-                if enable_search:
-                    contexts = await self._retrieve(question, knowledge.id, user_id)
-                    logger.info(
-                        "检索完成: query='{}', 结果数={}",
-                        question[:50],
-                        len(contexts),
-                    )
-
-                # ── 5. 构建 LangChain Prompt ──
-                context_block = _build_context_block(contexts)
-                chat_history = _get_chat_history(db_messages)
-
-                prompt = ChatPromptTemplate.from_messages([
-                    ("system", QA_SYSTEM_PROMPT),
-                    MessagesPlaceholder(variable_name="chat_history"),
-                    ("human", "{question}"),
-                ])
-
-                # ── 6. LangChain Chain: prompt | llm | parser ──
                 llm_config = await resolve_llm_config(user_id)
                 if not llm_config.configured:
                     yield self._sse_error(NOT_CONFIGURED_HINT)
                     return
 
-                llm = build_chat_model(llm_config, streaming=True)
-                chain = prompt | llm | StrOutputParser()
+                await self._save_message(conversation_id, "user", question)
+                if mode == "coach":
+                    tools = CoachTools(user_id, knowledge_id, enable_search)
+                    history = [{"role": m.role, "content": m.content} for m in db_messages]
+                    stream = run_coach(llm_config, tools, history, question)
+                    contexts = tools.documents
+                else:
+                    contexts = []
+                    if enable_search:
+                        contexts = await retrieval_service.retrieve(question, knowledge_id, user_id)
+                    stream = _stream_question(llm_config, db_messages, question, contexts)
 
-                # ── 7. 流式生成并推送 SSE ──
-                full_answer = ""
-                async for chunk in chain.astream(
-                    {
-                        "context": context_block,
-                        "chat_history": chat_history,
-                        "question": question,
-                    }
-                ):
-                    full_answer += chunk
-                    yield self._sse_delta(chunk)
+                chunks = []
+                async with aclosing(stream):
+                    async for part in stream:
+                        if isinstance(part, dict):
+                            yield self._sse(part)
+                        else:
+                            chunks.append(part)
+                            yield self._sse({"type": "delta", "content": part})
 
-                # ── 8. 提取引用 ──
+                full_answer = "".join(chunks)
+                if not full_answer.strip():
+                    yield self._sse_error("模型没有返回有效回答，请重试。")
+                    return
                 citations = self._extract_citations(full_answer, contexts)
-
-                # ── 9. 保存助手消息 ──
                 await self._save_message(
                     conversation_id,
                     "assistant",
@@ -188,15 +163,18 @@ class ChatService:
                     citations=citations,
                 )
 
-                # ── 10. 推送引用信息 ──
                 if citations:
-                    yield self._sse_citations(citations)
+                    yield self._sse({"type": "citations", "citations": citations})
 
                 yield self._sse_done()
 
-            except Exception as e:
-                logger.exception("聊天处理失败: {}", e)
-                yield self._sse_error(f"聊天处理失败: {str(e)}")
+            except CoachError as exc:
+                yield self._sse_error(str(exc))
+            except TimeoutError:
+                yield self._sse_error("本次请求超时，请重试。")
+            except Exception as exc:
+                logger.error("聊天处理失败: {}", type(exc).__name__)
+                yield self._sse_error("聊天处理失败，请检查模型配置或稍后重试。")
 
         return StreamingResponse(
             event_generator(),
@@ -208,11 +186,6 @@ class ChatService:
             },
         )
 
-    # ── 检索 ──
-
-    async def _retrieve(self, query: str, knowledge_id: str, user_id: str) -> list[RetrievalResult]:
-        return await retrieval_service.retrieve(query, knowledge_id, user_id)
-
     # ── 引用提取 ──
 
     def _extract_citations(
@@ -221,7 +194,7 @@ class ChatService:
         """从回答中解析 [n] 引用并映射到检索结果。"""
         import re
 
-        refs = [int(x) for x in re.findall(r"\[(\d+)\]", answer)]
+        refs = [int(x) for x in re.findall(r"\[(\d{1,4})\]", answer)]
         citations = []
         seen: set[int] = set()
         for idx in refs:
@@ -263,25 +236,18 @@ class ChatService:
             )
             session.add(msg)
 
-            # 更新对话消息计数
-            conv_result = await session.execute(
-                select(Conversation).where(Conversation.id == conversation_id)
+            await session.execute(
+                update(Conversation)
+                .where(Conversation.id == conversation_id)
+                .values(message_count=Conversation.message_count + 1)
             )
-            conversation = conv_result.scalar_one_or_none()
-            if conversation:
-                conversation.message_count += 1
-
             await session.commit()
 
     # ── SSE 事件格式 ──
 
     @staticmethod
-    def _sse_delta(content: str) -> bytes:
-        return f"data: {json.dumps({'type': 'delta', 'content': content}, ensure_ascii=False)}\n\n".encode()
-
-    @staticmethod
-    def _sse_citations(citations: list[dict]) -> bytes:
-        return f"data: {json.dumps({'type': 'citations', 'citations': citations}, ensure_ascii=False)}\n\n".encode()
+    def _sse(event: dict) -> bytes:
+        return f"data: {json.dumps(event, ensure_ascii=False)}\n\n".encode()
 
     @staticmethod
     def _sse_error(error: str) -> bytes:
