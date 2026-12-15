@@ -9,23 +9,6 @@ from typing import Any
 
 from loguru import logger
 
-try:
-    from pymilvus import (
-        Collection,
-        CollectionSchema,
-        DataType,
-        FieldSchema,
-        connections,
-        utility,
-    )
-except ImportError:  # pragma: no cover
-    Collection = Any  # type: ignore[misc, assignment]
-    CollectionSchema = Any  # type: ignore[misc, assignment]
-    DataType = Any  # type: ignore[misc, assignment]
-    FieldSchema = Any  # type: ignore[misc, assignment]
-    connections = Any  # type: ignore[misc, assignment]
-    utility = Any  # type: ignore[misc, assignment]
-
 
 def _run_sync(func, *args, **kwargs):
     """在线程池中执行同步 Milvus SDK 调用，避免阻塞事件循环。"""
@@ -43,6 +26,10 @@ class MilvusManager:
         alias: str = "default",
         **conn_kwargs: Any,
     ) -> None:
+        # PyMilvus 导入时会自行查找 .env，内存索引和其它业务不应加载它。
+        import pymilvus
+
+        self._sdk = pymilvus
         self._host = host
         self._port = port
         self._alias = alias
@@ -55,7 +42,7 @@ class MilvusManager:
         try:
 
             def _connect() -> None:
-                connections.connect(
+                self._sdk.connections.connect(
                     alias=self._alias,
                     host=self._host,
                     port=self._port,
@@ -74,23 +61,23 @@ class MilvusManager:
         await self.ensure_connection()
 
         def _create() -> None:
-            if utility.has_collection(name, using=self._alias):
+            if self._sdk.utility.has_collection(name, using=self._alias):
                 logger.info("集合 [{}] 已存在，跳过创建", name)
                 return
             fields = [
-                FieldSchema(
+                self._sdk.FieldSchema(
                     name="id",
-                    dtype=DataType.VARCHAR,
+                    dtype=self._sdk.DataType.VARCHAR,
                     is_primary=True,
                     max_length=64,
                 ),
-                FieldSchema(name="embedding", dtype=DataType.FLOAT_VECTOR, dim=dim),
+                self._sdk.FieldSchema(name="embedding", dtype=self._sdk.DataType.FLOAT_VECTOR, dim=dim),
             ]
-            schema = CollectionSchema(
+            schema = self._sdk.CollectionSchema(
                 fields=fields,
                 description=f"向量集合 {name}",
             )
-            col = Collection(name, schema, using=self._alias, consistency_level='Strong')
+            col = self._sdk.Collection(name, schema, using=self._alias, consistency_level='Strong')
             idx = {"index_type": "IVF_FLAT", "metric_type": "L2", "params": {"nlist": 128}}
             col.create_index(field_name="embedding", index_params=idx)
             logger.info("已创建集合 [{}] dim={}", name, dim)
@@ -120,7 +107,7 @@ class MilvusManager:
             ids.append(str(rid))
 
         def _insert() -> None:
-            col = Collection(collection, using=self._alias)
+            col = self._sdk.Collection(collection, using=self._alias)
             col.insert([ids, vectors])
             col.flush()
 
@@ -146,7 +133,7 @@ class MilvusManager:
         )
 
         def _search():
-            col = Collection(collection, using=self._alias)
+            col = self._sdk.Collection(collection, using=self._alias)
             col.load()
             res = col.search(
                 data=[query_vector],
@@ -183,7 +170,7 @@ class MilvusManager:
         expr = 'id in ' + json.dumps(ids)
 
         def _delete() -> None:
-            col = Collection(collection, using=self._alias)
+            col = self._sdk.Collection(collection, using=self._alias)
             col.delete(expr)
 
         try:
@@ -198,7 +185,7 @@ class MilvusManager:
             raise ValueError('vectors and metadata lengths differ')
         await self.ensure_connection()
         def write():
-            col = Collection(collection, using=self._alias)
+            col = self._sdk.Collection(collection, using=self._alias)
             col.upsert([[str(row['id']) for row in metadata], vectors])
             col.flush()
         await _run_sync(write)

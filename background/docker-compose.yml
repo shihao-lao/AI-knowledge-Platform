@@ -28,6 +28,7 @@ services:
     environment:
       # 容器内数据库主机名是服务名 mysql，不能再用 localhost
       DATABASE_URL: mysql+aiomysql://root:root@mysql:3306/ai_knowledge_platform
+      VECTOR_BACKEND: milvus
       MILVUS_HOST: milvus
       MILVUS_PORT: '19530'
       MILVUS_COLLECTION_NAME: agent_knowledge6

@@ -26,6 +26,7 @@ os.environ["SECRET_KEY"] = "test-secret-key-for-testing-only"
 for key in ("MIMO_API_KEY", "OPENAI_API_KEY", "EMBED_API_KEY", "RERANK_API_KEY"):
     os.environ[key] = ""
 os.environ.setdefault("RERANK_ENABLED", "0")
+os.environ["VECTOR_BACKEND"] = "milvus"
 
 
 @pytest.fixture(scope="session")

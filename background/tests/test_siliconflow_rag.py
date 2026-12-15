@@ -8,6 +8,7 @@ import pytest
 
 from app.core.rag.reranker import Reranker
 from app.infrastructure.llm import siliconflow
+from app.infrastructure.vectordb.memory_index import MemoryIndex
 from app.models.schemas import RetrievalResult
 from app.services import retrieval_service as retrieval
 
@@ -74,3 +75,47 @@ async def test_bad_rerank_response_keeps_rrf_order(monkeypatch, index, score):
     docs = [RetrievalResult(id=k, content=k) for k in ["a", "b"]]
     result = await retrieval.RetrievalService()._rerank("q", docs, top_k=1)
     assert result == docs[:1]
+
+
+@pytest.mark.asyncio
+async def test_memory_search_follows_current_sql_rows_and_reuses_unchanged_vectors(monkeypatch):
+    monkeypatch.setenv("VECTOR_BACKEND", "memory")
+    monkeypatch.setenv("RERANK_ENABLED", "0")
+    service = retrieval.RetrievalService()
+    texts = {"闭包": [1, 0], "样式": [0, 1], "布局": [0, 1], "lexical": [1, 0]}
+    embed = AsyncMock(side_effect=lambda batch: [texts[t] for t in batch])
+    monkeypatch.setattr(service, "_embed", embed)
+    rows = {
+        "a": RetrievalResult(id="a", content="闭包"),
+        "b": RetrievalResult(id="b", content="样式"),
+    }
+    monkeypatch.setattr(service, "_corpus", AsyncMock(return_value=rows))
+    assert await service.sync_knowledge("kb", "owner")
+    assert (await service.retrieve("lexical", "kb", "owner"))[0].id == "a"
+    assert [c.args[0] for c in embed.await_args_list] == [["闭包", "样式"], ["lexical"]]
+    rows.pop("a")
+    rows["b"].content = "布局"
+    assert [row.id for row in await service.retrieve("lexical", "kb", "owner")] == ["b"]
+    assert embed.await_args_list[-2].args[0] == ["布局"]
+    assert await service.sync_knowledge("another", "owner")
+    assert embed.await_args_list[-1].args[0] == ["布局"]
+
+
+@pytest.mark.asyncio
+async def test_bounded_memory_index_evicts_without_corrupting_live_queries(monkeypatch):
+    index = MemoryIndex(capacity=1)
+    embed = AsyncMock(return_value=[[1, 0]])
+    rows = {"a": RetrievalResult(id="a", content="闭包")}
+    first = await index.prepare("kb", rows, {"a": "digest"}, embed)
+    await index.prepare("other", rows, {"a": "digest"}, embed)
+    assert await index.search(first, [1, 0], 2) == ["a"]
+    await index.prepare("kb", rows, {"a": "digest"}, embed)
+    assert embed.await_count == 3
+    service = retrieval.RetrievalService()
+    service._memory = index
+    rows["b"] = RetrievalResult(id="b", content="样式")
+    monkeypatch.setattr(service, "_corpus", AsyncMock(return_value=rows))
+    monkeypatch.setattr(service, "_embed", embed)
+    hits = await service.retrieve("闭包", "kb", "owner")
+    assert [row.id for row in hits] == ["a"] and hits[0].source == "keyword"
+    assert embed.await_count == 3
