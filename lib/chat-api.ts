@@ -2,6 +2,8 @@
  * Chat API 客户端 - 处理与后端的 SSE 流式通信
  */
 
+import type { ChatMode, Citation, CoachStep } from '@/types';
+
 const BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000/api/v1';
 
 // Token 存储 key
@@ -16,21 +18,13 @@ export interface ChatRequest {
   conversationId: string;
   question: string;
   enableSearch?: boolean;
-  mode?: 'question' | 'interview';
+  mode?: ChatMode;
 }
 
 export interface ChatCallbacks {
+  onStep?: (step: CoachStep) => void;
   onDelta: (content: string) => void;
-  onCompleted: (
-    content: string,
-    citations: Array<{
-      documentId: string;
-      documentTitle: string;
-      chunkIndex: number;
-      preview: string;
-      confidenceScore: number;
-    }>,
-  ) => void;
+  onCompleted: (content: string, citations: Citation[]) => void;
   onError: (error: string) => void;
 }
 
@@ -100,13 +94,7 @@ export async function sendChatMessage(request: ChatRequest, callbacks: ChatCallb
     const decoder = new TextDecoder();
     let buffer = '';
     let fullContent = '';
-    let citations: Array<{
-      documentId: string;
-      documentTitle: string;
-      chunkIndex: number;
-      preview: string;
-      confidenceScore: number;
-    }> = [];
+    let citations: Citation[] = [];
 
     try {
       while (true) {
@@ -140,7 +128,14 @@ export async function sendChatMessage(request: ChatRequest, callbacks: ChatCallb
             callbacks.onError('回答中断：收到无法解析的响应，请重试此问题。');
             return;
           }
-          if (parsed?.type === 'delta' && typeof parsed.content === 'string') {
+          if (
+            parsed?.type === 'step' &&
+            Number.isSafeInteger(parsed.id) &&
+            typeof parsed.label === 'string' &&
+            ['running', 'completed', 'failed'].includes(parsed.status)
+          ) {
+            callbacks.onStep?.({ id: parsed.id, label: parsed.label, status: parsed.status });
+          } else if (parsed?.type === 'delta' && typeof parsed.content === 'string') {
             fullContent += parsed.content;
             callbacks.onDelta(fullContent);
           } else if (parsed?.type === 'citations' && Array.isArray(parsed.citations)) {

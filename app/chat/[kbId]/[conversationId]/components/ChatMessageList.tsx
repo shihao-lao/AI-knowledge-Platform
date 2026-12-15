@@ -1,6 +1,6 @@
 'use client';
 
-import { FileTextOutlined, RobotOutlined, UserOutlined } from '@ant-design/icons';
+import { CheckCircleOutlined, FileTextOutlined, LoadingOutlined, RobotOutlined, UserOutlined } from '@ant-design/icons';
 import { Avatar, Button, Progress, Space, Tag, Typography } from 'antd';
 import { useEffect, useRef, useState } from 'react';
 import type { Citation, Message } from '@/types';
@@ -58,7 +58,7 @@ function CitationCard({
           color={isQuestion ? 'blue' : undefined}
           className="citation-chip__tag"
         >
-          [{index + 1}] {citation.documentTitle}
+          [{citation.index ?? index + 1}] {citation.documentTitle}
         </Tag>
         <Progress
           type="circle"
@@ -125,6 +125,20 @@ export default function ChatMessageList({
               icon={isUser ? <UserOutlined /> : <RobotOutlined />}
             />
             <div className="chat-msg__body">
+              {item.steps && item.steps.length > 0 && (
+                <div role="status" aria-label="教练操作">
+                  <Space size={[14, 4]} wrap>
+                    {item.steps.map((step) => (
+                      <Typography.Text key={step.id} type="secondary" className="chat-msg__role">
+                        {step.status === 'completed' && <CheckCircleOutlined aria-label="已完成" />}
+                        {step.status === 'running' && item.streaming && <LoadingOutlined aria-label="执行中" />}{' '}
+                        {step.label}
+                        {(step.status === 'failed' || (step.status === 'running' && !item.streaming)) && '（未完成）'}
+                      </Typography.Text>
+                    ))}
+                  </Space>
+                </div>
+              )}
               <div className="chat-msg__bubble">
                 {item.streaming && !item.content ? (
                   <span className="thinking-dots">

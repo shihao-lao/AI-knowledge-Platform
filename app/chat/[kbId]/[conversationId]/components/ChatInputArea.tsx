@@ -8,9 +8,10 @@ interface ChatInputAreaProps {
   onChange: (value: string) => void;
   onSend: () => void;
   sending?: boolean;
+  coach?: boolean;
 }
 
-export default function ChatInputArea({ value, onChange, onSend, sending }: ChatInputAreaProps) {
+export default function ChatInputArea({ value, onChange, onSend, sending, coach }: ChatInputAreaProps) {
   const canSend = value.trim().length > 0 && !sending;
 
   return (
@@ -21,7 +22,7 @@ export default function ChatInputArea({ value, onChange, onSend, sending }: Chat
           onChange={(event) => onChange(event.target.value)}
           maxLength={2000}
           autoSize={{ minRows: 1, maxRows: 6 }}
-          placeholder="向当前知识库提问，Enter 发送，Shift+Enter 换行"
+          placeholder={coach ? '根据最近的练习找出我的薄弱点，再从题库选一道题考我' : '向当前知识库提问'}
           disabled={sending}
           onPressEnter={(event) => {
             if (!event.shiftKey) {

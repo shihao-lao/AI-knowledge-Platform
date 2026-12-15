@@ -1,4 +1,4 @@
-import type { StructuredResume } from '@/types';
+import type { Citation, StructuredResume } from '@/types';
 import type { DocumentIndexStatus } from '@/lib/document-status';
 
 export interface ApiDocumentUpload {
@@ -138,13 +138,7 @@ export interface ApiMessage {
   conversationId: string;
   role: 'user' | 'assistant' | 'system';
   content: string;
-  citations: Array<{
-    documentId: string;
-    documentTitle: string;
-    chunkIndex: number;
-    preview: string;
-    confidenceScore: number;
-  }>;
+  citations: Citation[];
   createdAt: string;
 }
 

@@ -4,7 +4,7 @@ import { App, Select, Space, Typography } from 'antd';
 import { DeleteOutlined } from '@ant-design/icons';
 import { useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
-import type { Message } from '@/types';
+import type { ChatMode, Message } from '@/types';
 import { chatPath, knowledgePath, statisticsPath, questionsPath, resumesPath } from '@/lib/paths';
 import HubShell from '@/components/hub-shell';
 import { sendChatMessage } from '@/lib/chat-api';
@@ -32,18 +32,18 @@ export default function ChatConversationPage() {
   const activeKb = knowledgeBases.find((item) => item.id === activeKbId) ?? knowledgeBases[0];
   const kbConversations = conversations.filter((c) => c.knowledgeId === activeKbId);
   const activeConversationId =
-    conversationIdParam && conversations.some((chat) => chat.id === conversationIdParam)
+    conversationIdParam && kbConversations.some((chat) => chat.id === conversationIdParam)
       ? conversationIdParam
       : (kbConversations[0]?.id ?? '');
   const activeConversation = kbConversations.find((chat) => chat.id === activeConversationId);
 
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
-  const [chatMode, setChatMode] = useState<'question' | 'interview'>('question');
+  const [chatMode, setChatMode] = useState<ChatMode>('coach');
 
   useEffect(() => {
     let cancelled = false;
-    setChatMode('question');
+    setChatMode('coach');
     if (activeConversationId) {
       api
         .getInterview(activeConversationId)
@@ -135,7 +135,7 @@ export default function ChatConversationPage() {
   }, [conversationIdParam, conversations, activeKbId, kbConversations, router]);
 
   const sendMessageToLLM = async (question: string) => {
-    if (!activeConversationId) return;
+    if (!activeConversationId || chatMode === 'interview') return;
 
     const userMessage: Message = {
       id: `msg_${Date.now()}_user`,
@@ -158,10 +158,18 @@ export default function ChatConversationPage() {
       },
     ]);
 
-    // 服务端完成：RAG 检索、历史管理、引用校验、消息落库、标题生成
     await sendChatMessage(
-      { conversationId: activeConversationId, question, enableSearch: true, mode: 'question' },
+      { conversationId: activeConversationId, question, enableSearch: true, mode: chatMode },
       {
+        onStep: (step) => {
+          setMessages((prev) =>
+            prev.map((item) => {
+              if (item.id !== assistantId) return item;
+              const otherSteps = (item.steps ?? []).filter((s) => s.id !== step.id);
+              return { ...item, steps: [...otherSteps, step] };
+            }),
+          );
+        },
         onDelta: (content) => {
           setMessages((prev) =>
             prev.map((item) => (item.id === assistantId ? { ...item, content, streaming: true } : item)),
@@ -348,12 +356,14 @@ export default function ChatConversationPage() {
                 <Typography.Text type="secondary">当前问答范围：{activeKb?.name}</Typography.Text>
               </div>
               <Space wrap>
-                <Select
+                <Select<ChatMode>
+                  aria-label="对话模式"
                   value={chatMode}
                   disabled={sending || !activeConversationId}
                   onChange={(m) => setChatMode(m)}
                   style={{ width: 130 }}
                   options={[
+                    { value: 'coach', label: '复习教练' },
                     { value: 'question', label: '💬 知识问答' },
                     { value: 'interview', label: '🎤 模拟面试' },
                   ]}
@@ -378,7 +388,13 @@ export default function ChatConversationPage() {
                   onRetry={retryMessage}
                   retryDisabled={loading || sending}
                 />
-                <ChatInputArea value={input} onChange={setInput} onSend={sendMessage} sending={sending} />
+                <ChatInputArea
+                  value={input}
+                  onChange={setInput}
+                  onSend={sendMessage}
+                  sending={sending}
+                  coach={chatMode === 'coach'}
+                />
               </>
             )}
           </div>
