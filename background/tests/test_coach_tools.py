@@ -1,5 +1,6 @@
 """教练工具复用业务查询，并限制到本次对话的用户和知识库。"""
 
+from datetime import timedelta
 from unittest.mock import AsyncMock
 
 import pytest
@@ -8,6 +9,7 @@ from pydantic import ValidationError
 from app.infrastructure.database.models import Knowledge, PracticeRecord, Question, _utcnow
 from app.models.schemas import RetrievalResult
 from app.services.coach_tools import CoachTools
+from app.services.practice_service import get_practice_stats
 from app.services.retrieval_service import retrieval_service
 from tests.test_conversation_message_security import database  # noqa: F401
 
@@ -38,6 +40,9 @@ async def test_stats_and_questions_scoped_and_do_not_reveal_answers(database):
     stats = await tools.allowed["get_practice_stats"].run()
     assert stats["total"] == 1 and stats["average_score"] == 45
     assert stats["recent"][0]["feedback"] == "反馈45"
+    assert stats["memory"]["learning"]["examples"] == [
+        {"question": "解释闭包", "category": "React", "attempts": 1, "recent_scores": [45]}
+    ]
     assert "私人答案" not in str(stats)
     questions = await tools.allowed["find_questions"].run(category="React")
     assert questions == {"questions": [
@@ -45,6 +50,44 @@ async def test_stats_and_questions_scoped_and_do_not_reveal_answers(database):
     ]}
     with pytest.raises(ValueError, match="知识库不存在"):
         await CoachTools("other", "kb", True).allowed["get_practice_stats"].run()
+
+
+@pytest.mark.asyncio
+async def test_memory_includes_older_attempts_and_recovers_after_improvement(database):
+    start = _utcnow() - timedelta(days=30)
+    async with database() as session:
+        for qid, scores in (
+            ("weak", [91, 35, 60, 59]), ("deleted", [30, 35]), ("new", [79] * 10)
+        ):
+            session.add(Question(
+                id=qid, knowledge_id="kb", category="JS", question=qid, answer="参考", keywords="[]",
+                deleted_at=_utcnow() if qid == "deleted" else None,
+            ))
+            await session.flush()
+            for score in scores:
+                start += timedelta(days=1)
+                session.add(PracticeRecord(
+                    question_id=qid, user_id="owner", user_answer="内容", score=score,
+                    feedback="反馈", evaluated_at=start,
+                ))
+        await session.commit()
+
+    stats = await get_practice_stats("owner", "kb")
+    assert all(r["question"] == "new" for r in stats.recent)
+    assert [item.question_id for item in stats.memory] == ["new", "weak"]
+    memory = (await CoachTools("owner", "kb", True).allowed["get_practice_stats"].run())["memory"]
+    assert memory["repeated_errors"] == {"count": 1, "examples": [
+        {"question": "weak", "category": "JS", "attempts": 4, "recent_scores": [35, 60, 59]}
+    ]}
+    for score, expected in [(80, "learning"), (81, "mastered")]:
+        async with database() as session:
+            start += timedelta(days=1)
+            session.add(PracticeRecord(
+                question_id="weak", user_id="owner", user_answer="作答", score=score,
+                feedback="反馈", evaluated_at=start, mode="mock",
+            ))
+            await session.commit()
+        assert (await get_practice_stats("owner", "kb")).memory[0].status == expected
 
 
 def test_tool_args_cannot_change_request_scope_or_reenable_search():

@@ -307,6 +307,15 @@ class PracticeRecordResponse(BaseModel):
     evaluated_at: str
 
 
+class QuestionMemory(BaseModel):
+    question_id: str
+    question: str
+    category: str
+    attempts: int
+    recent_scores: list[int]
+    status: Literal["mastered", "repeated_errors", "learning"]
+
+
 class PracticeStatsResponse(BaseModel):
     """练习统计响应。"""
 
@@ -321,6 +330,7 @@ class PracticeStatsResponse(BaseModel):
     by_category: List[dict[str, Any]]
     by_difficulty: List[dict[str, Any]]
     recent: List[dict[str, Any]]
+    memory: list[QuestionMemory] = Field(default_factory=list)
 
 
 class ResumeCreate(BaseModel):

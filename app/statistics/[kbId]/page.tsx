@@ -38,6 +38,11 @@ import AppShell from '@/components/app-shell';
 
 const DIFFICULTY_COLOR: Record<string, string> = { easy: 'green', medium: 'orange', hard: 'red' };
 const DIFFICULTY_LABEL: Record<string, string> = { easy: '简单', medium: '中等', hard: '困难' };
+const MASTERY = {
+  repeated_errors: { text: '反复失分', color: 'red' },
+  learning: { text: '练习中', color: 'blue' },
+  mastered: { text: '已掌握', color: 'green' },
+};
 
 export default function StatisticsPage() {
   const params = useParams();
@@ -286,6 +291,32 @@ export default function StatisticsPage() {
                   </Card>
                 </Col>
               </Row>
+
+              <Card title="长期练习记录" size="small">
+                <Typography.Paragraph type="secondary">
+                  连续两次达到 80 分算已掌握。近三次中至少两次低于 60 分，且最近一次未达到 80 分，标为反复失分。
+                </Typography.Paragraph>
+                <Table<PracticeStats['memory'][number]>
+                  rowKey="questionId"
+                  size="small"
+                  dataSource={practiceStats.memory}
+                  pagination={{ pageSize: 5, hideOnSinglePage: true, showSizeChanger: false }}
+                  scroll={{ x: 530 }}
+                  columns={[
+                    { title: '题目', dataIndex: 'question', ellipsis: true },
+                    { title: '分类', dataIndex: 'category', width: 95, ellipsis: true },
+                    { title: '次数', dataIndex: 'attempts', width: 60 },
+                    { title: '近三次得分（旧 → 新）', width: 175, render: (_, row) => row.recentScores.join(' → ') },
+                    {
+                      title: '状态',
+                      width: 105,
+                      filters: Object.entries(MASTERY).map(([value, { text }]) => ({ text, value })),
+                      onFilter: (value, row) => row.status === value,
+                      render: (_, row) => <Tag color={MASTERY[row.status].color}>{MASTERY[row.status].text}</Tag>,
+                    },
+                  ]}
+                />
+              </Card>
 
               <Card title="最近练习记录" size="small">
                 <Table

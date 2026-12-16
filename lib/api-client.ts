@@ -196,6 +196,14 @@ export interface PracticeStats {
   minScore: number;
   byCategory: Array<{ key: string; count: number; averageScore: number }>;
   byDifficulty: Array<{ key: string; count: number; averageScore: number }>;
+  memory: Array<{
+    questionId: string;
+    question: string;
+    category: string;
+    attempts: number;
+    recentScores: number[];
+    status: 'mastered' | 'repeated_errors' | 'learning';
+  }>;
   recent: Array<{
     id: string;
     score: number;

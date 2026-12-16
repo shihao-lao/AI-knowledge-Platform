@@ -52,7 +52,7 @@ class CoachTools:
         self._numbers: dict[str, int] = {}
         self.allowed = {
             "get_practice_stats": Tool(
-                "查看练习记录", "查看当前库的练习次数、分类成绩、最近十次题目和反馈。",
+                "查看练习记录", "查看当前库长期掌握情况、反复出错的题目、分类成绩及最近十次反馈。",
                 NoArgs, self._stats,
             ),
         }
@@ -73,7 +73,19 @@ class CoachTools:
     async def _stats(self) -> dict:
         stats = await get_practice_stats(self.user_id, self.knowledge_id)
         feedback = {row.id: row.feedback[:300] for row in stats.recent_records}
+        memory = {}
+        for status in ("repeated_errors", "learning", "mastered"):
+            items = [row for row in stats.memory if row.status == status]
+            memory[status] = {
+                "count": len(items),
+                "examples": [
+                    {"question": row.question[:300], "category": row.category,
+                     "attempts": row.attempts, "recent_scores": row.recent_scores}
+                    for row in items[:5]
+                ],
+            }
         return {
+            "memory": memory,
             "total": stats.total_count,
             "average_score": stats.average_score if stats.total_count else None,
             "by_category": sorted(stats.by_category, key=lambda row: row["average_score"])[:20],
