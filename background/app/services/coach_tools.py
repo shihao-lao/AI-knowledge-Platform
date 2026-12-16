@@ -54,7 +54,7 @@ class CoachTools:
         self._numbers: dict[str, int] = {}
         self.allowed = {
             "get_practice_stats": Tool(
-                "查看练习记录", "查看当前库长期掌握情况、反复出错的题目、分类成绩及最近十次反馈。",
+                "查看练习记录", "仅查询个人表现或基于练习定制建议时使用。含长期掌握情况、错题和最近十次反馈。",
                 NoArgs, self._stats,
             ),
         }
