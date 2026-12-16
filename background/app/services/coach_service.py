@@ -11,6 +11,7 @@ from pydantic import Field, ValidationError
 from app.infrastructure.llm.config import LLMConfig, build_async_client
 from app.infrastructure.llm.siliconflow import BASE_URL
 from app.services.coach_tools import CoachTools, NoArgs, SearchArgs
+from app.services.coach_trace import CoachTrace
 
 MAX_CALLS = 3
 TOOL_TIMEOUT = 30
@@ -53,10 +54,12 @@ class SearchReview(NoArgs):
 
 async def _rewrite_if_needed(
     client: AsyncOpenAI, options: dict, question: str, original: str, results: list[dict],
+    trace: CoachTrace,
 ) -> str | None:
     """判断只读资料是否足够。评审不可用时保留原始结果，不猜测检索词。"""
     try:
         async with asyncio.timeout(REVIEW_TIMEOUT):
+            trace.stages.append("review")
             response = await client.chat.completions.create(
                 **options, temperature=0, max_tokens=192,
                 messages=[
@@ -66,6 +69,7 @@ async def _rewrite_if_needed(
                     }, ensure_ascii=False)},
                 ],
             )
+        trace.record_usage(response.usage)
         choice = response.choices[0]
         if choice.finish_reason != "stop":
             return None
@@ -100,7 +104,7 @@ async def _execute(tools: CoachTools, name: str, arguments: str, seen: set[tuple
 
 
 async def _gather_evidence(
-    client: AsyncOpenAI, options: dict, messages: list[dict], tools: CoachTools
+    client: AsyncOpenAI, options: dict, messages: list[dict], tools: CoachTools, trace: CoachTrace,
 ) -> AsyncIterator[dict]:
     seen: set[tuple] = set()
     question = messages[-1]["content"]
@@ -108,6 +112,7 @@ async def _gather_evidence(
     searched = False
     count = 0
     while count < MAX_CALLS:
+        trace.stages.append("plan")
         try:
             response = await client.chat.completions.create(
                 **options, messages=messages, tools=tools.definitions,
@@ -116,6 +121,7 @@ async def _gather_evidence(
         except BadRequestError as exc:
             raise CoachError("模型未接受工具请求，请检查模型配置或切换到知识问答。") from exc
 
+        trace.record_usage(response.usage)
         choice = response.choices[0]
         if choice.finish_reason not in {"tool_calls", "stop"}:
             raise CoachError("模型的工具请求不完整，请重试。")
@@ -146,6 +152,7 @@ async def _gather_evidence(
                 result = {"error": "本轮检索已结束，请使用已有资料"}
             else:
                 result = await _execute(tools, name, call.function.arguments, seen)
+            trace.record_tool(name, result)
             yield {**step, "status": "failed" if "error" in result else "completed"}
             if is_search:
                 searches += 1
@@ -154,13 +161,16 @@ async def _gather_evidence(
                 remaining = MAX_CALLS - count - (len(calls) - index - 1)
                 if searched and searches == 1 and remaining > 0:
                     original = SearchArgs.model_validate_json(call.function.arguments).query
-                    query = await _rewrite_if_needed(client, options, question, original, result["results"])
+                    query = await _rewrite_if_needed(
+                        client, options, question, original, result["results"], trace,
+                    )
                     if query:
                         searches += 1
                         count += 1
                         retry = {"type": "step", "id": count, "label": "改写问题并补查资料"}
                         yield {**retry, "status": "running"}
                         extra = await _execute(tools, name, json.dumps({"query": query}), seen)
+                        trace.record_tool(name, extra)
                         result["supplement"] = extra
                         yield {**retry, "status": "failed" if "error" in extra else "completed"}
             messages.append({
@@ -170,7 +180,8 @@ async def _gather_evidence(
 
 
 async def run_coach(
-    config: LLMConfig, tools: CoachTools, history: list[dict], question: str
+    config: LLMConfig, tools: CoachTools, history: list[dict], question: str,
+    *, trace: CoachTrace | None = None,
 ) -> AsyncIterator[str | dict]:
     """只向浏览器发送步骤状态和最终答案，工具参数与返回数据留在服务端。"""
     messages = [
@@ -183,17 +194,25 @@ async def run_coach(
         options["extra_body"] = {"enable_thinking": False}
 
     async with asyncio.timeout(RUN_TIMEOUT), build_async_client(config) as client:
-        async for step in _gather_evidence(client, options, messages, tools):
+        run = trace if trace is not None else CoachTrace()
+        async for step in _gather_evidence(client, options, messages, tools, run):
             yield step
 
         messages[0] = {"role": "system", "content": ANSWER_PROMPT}
+        run.stages.append("answer")
+        if trace is not None:
+            # 仅评测请求要求流式用量，兼容不接受 stream_options 的用户模型。
+            options["stream_options"] = {"include_usage": True}
         stream = await client.chat.completions.create(
             **options, messages=messages, temperature=config.temperature,
             max_tokens=config.max_tokens, stream=True,
         )
         finish = None
+        usage = None
         async with stream:
             async for chunk in stream:
+                if chunk.usage is not None:
+                    usage = chunk.usage
                 if not chunk.choices:
                     continue
                 choice = chunk.choices[0]
@@ -201,5 +220,6 @@ async def run_coach(
                     yield choice.delta.content
                 if choice.finish_reason:
                     finish = choice.finish_reason
+        run.record_usage(usage)
         if finish != "stop":
             raise CoachError("模型回答中断或达到输出上限，请重试。")

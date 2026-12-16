@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.models.schemas import RetrievalResult
 from app.services.practice_service import get_practice_stats
 from app.services.question_service import get_questions_by_knowledge
-from app.services.retrieval_service import retrieval_service
+from app.services.retrieval_service import RetrievalService, retrieval_service
 
 
 class NoArgs(BaseModel):
@@ -45,9 +45,11 @@ class Tool:
 
 
 class CoachTools:
-    def __init__(self, user_id: str, knowledge_id: str, enable_search: bool):
+    def __init__(self, user_id: str, knowledge_id: str, enable_search: bool,
+                 *, retriever: RetrievalService | None = None):
         self.user_id = user_id
         self.knowledge_id = knowledge_id
+        self._retriever = retriever or retrieval_service
         self.documents: list[RetrievalResult] = []
         self._numbers: dict[str, int] = {}
         self.allowed = {
@@ -113,7 +115,7 @@ class CoachTools:
         ]}
 
     async def _search(self, query: str) -> dict:
-        rows = await retrieval_service.retrieve(query, self.knowledge_id, self.user_id)
+        rows = await self._retriever.retrieve(query, self.knowledge_id, self.user_id)
         results = []
         for row in rows:
             if row.metadata.get("type") == "question":

@@ -16,6 +16,7 @@ from app.infrastructure.llm.config import LLMConfig
 from app.models.schemas import RetrievalResult, UserResponse
 from app.services import chat_service, coach_service, coach_tools
 from app.services.coach_tools import CoachTools
+from app.services.coach_trace import CoachTrace
 from tests.test_conversation_message_security import database  # noqa: F401
 
 CONFIG = LLMConfig(base_url="https://test.invalid/v1", api_key="private-test", model="model")
@@ -40,6 +41,7 @@ def mock_model(monkeypatch, plans, *, answer="建议复习闭包 [2]", finish="s
                 return httpx.Response(calls, json={"error": {"message": "private-test"}})
             return httpx.Response(200, json={
                 **base, "object": "chat.completion",
+                "usage": {"prompt_tokens": 10, "completion_tokens": 2, "total_tokens": 12},
                 "choices": [{"index": 0, "finish_reason": "tool_calls" if calls else "stop",
                              "message": {"role": "assistant", "content": review if is_review else "私有中间输出",
                                          "tool_calls": calls}}],
@@ -51,6 +53,10 @@ def mock_model(monkeypatch, plans, *, answer="建议复习闭包 [2]", finish="s
                 {"index": 0, "delta": {"content": content}, "finish_reason": reason},
             ]}
             chunks.append(f"data: {json.dumps(chunk)}\n\n")
+        if body.get("stream_options", {}).get("include_usage"):
+            tail = {**base, "object": "chat.completion.chunk", "choices": [],
+                    "usage": {"prompt_tokens": 20, "completion_tokens": 7, "total_tokens": 27}}
+            chunks.append(f"data: {json.dumps(tail)}\n\n")
         return httpx.Response(
             200, headers={"Content-Type": "text/event-stream"},
             text="".join(chunks) + "data: [DONE]\n\n",
@@ -104,6 +110,7 @@ async def test_coach_uses_feedback_then_searches_and_commits_verified_citations(
     monkeypatch.setattr(coach_tools.retrieval_service, "retrieve", retrieve)
     events = await post_chat()
     assert events[-1] == "done"
+    assert "stream_options" not in requests[-1]
     assert [e["status"] for e in events[:4]] == ["running", "completed"] * 2
     assert [e["content"] for e in events[4:6]] == ["建议", "复习闭包 [2]"]
     assert events[-2]["citations"][0]["index"] == 2
@@ -133,7 +140,11 @@ async def test_agentic_search_rewrites_once_within_budget_and_preserves_citation
     monkeypatch.setattr(coach_tools.retrieval_service, "retrieve", retrieve)
     monkeypatch.setattr(coach_tools, "get_questions_by_knowledge", AsyncMock(return_value=[]))
     tools = CoachTools("owner", "kb", True)
-    events = [x async for x in coach_service.run_coach(CONFIG, tools, [], "闭包如何访问变量")]
+    trace = CoachTrace()
+    events = [x async for x in coach_service.run_coach(CONFIG, tools, [], "闭包如何访问变量", trace=trace)]
+    assert trace.tools == ["search_knowledge", "search_knowledge", "find_questions"]
+    assert trace.stages == ["plan", "review", "answer"]
+    assert trace.complete_usage and (trace.prompt_tokens, trace.completion_tokens) == (40, 11)
     assert [c.args for c in retrieve.await_args_list] == [("闭包", "kb", "owner"), ("词法作用域", "kb", "owner")]
     assert tools.documents == [first, extra]
     assert [e["id"] for e in events if isinstance(e, dict)] == [1, 1, 2, 2, 3, 3]
