@@ -124,11 +124,16 @@ async def answer_interview(conversation_id: str, user_id: str, request: Intervie
         turn = next((t for t in turns if t.id == request.turn_id), None)
         if turn is None:
             raise InterviewConflict('题目不属于本场面试')
-        if turn.evaluation is not None:
-            if turn.user_answer != request.answer:
+        follow = (turn.evaluation or {}).get('follow_up')
+        if request.follow_up and not follow:
+            raise InterviewConflict('当前题目没有追问')
+        previous = follow.get('answer') if request.follow_up else turn.user_answer
+        if previous is not None:
+            if previous != request.answer:
                 raise InterviewConflict('此题已评分，不能覆盖原作答')
             return _result(interview, turns)
-        if interview.status != 'answering' or turn.position != interview.current_position:
+        expected_status = 'reviewing' if request.follow_up else 'answering'
+        if interview.status != expected_status or turn.position != interview.current_position:
             raise InterviewConflict('请按当前面试进度作答')
         if turn.question_id is None:
             raise InterviewConflict('当前题目已被删除，请新建对话重新开始面试')
@@ -137,7 +142,10 @@ async def answer_interview(conversation_id: str, user_id: str, request: Intervie
         token = str(uuid.uuid4())
         turn.grading_token = token
         turn.grading_expires_at = _utcnow() + timedelta(seconds=GRADING_LEASE_SECONDS)
-        snapshot = (turn.question, turn.reference_answer, turn.keywords)
+        question = turn.question
+        if request.follow_up:
+            question = f"原题：{turn.question}\n只点评本次追问的回答：{follow['question']}"
+        snapshot = (question, turn.reference_answer, turn.keywords)
         # 短事务占位后释放全部连接和行锁，外部模型调用不占数据库事务。
         await session.commit()
 
@@ -149,14 +157,20 @@ async def answer_interview(conversation_id: str, user_id: str, request: Intervie
             turn = next(t for t in turns if t.id == request.turn_id)
             if turn.grading_token != token:
                 raise InterviewConflict('评分请求已过期，请刷新当前进度')
-            record = PracticeRecord(
-                question_id=turn.question_id, user_id=user_id, mode='mock',
-                user_answer=request.answer, score=evaluation.score, feedback=evaluation.feedback,
-            )
-            session.add(record)
-            await session.flush()
-            turn.user_answer = request.answer
-            turn.evaluation = {**evaluation.model_dump(), 'record_id': record.id}
+            if request.follow_up:
+                # 整体替换 JSON，确保 ORM 能检测到嵌套字段变更。追问不重复计分。
+                turn.evaluation = {**turn.evaluation, 'follow_up': {
+                    **follow, 'answer': request.answer, 'feedback': evaluation.feedback,
+                }}
+            else:
+                record = PracticeRecord(
+                    question_id=turn.question_id, user_id=user_id, mode='mock',
+                    user_answer=request.answer, score=evaluation.score, feedback=evaluation.feedback,
+                )
+                session.add(record)
+                await session.flush()
+                turn.user_answer = request.answer
+                turn.evaluation = {**evaluation.model_dump(exclude_none=True), 'record_id': record.id}
             turn.grading_token = None
             turn.grading_expires_at = None
             interview.status = 'reviewing'
@@ -189,6 +203,11 @@ async def next_question(conversation_id: str, user_id: str, turn_id: str):
             return _result(interview, turns)
         if turn.position != interview.current_position or turn.evaluation is None:
             raise InterviewConflict('请先完成当前题目的作答和评分')
+        if _grading_active(turn):
+            raise InterviewConflict('追问正在点评，请稍后继续')
+        # 已过期的追问即使稍后返回也不能改写已翻页的题目。
+        turn.grading_token = None
+        turn.grading_expires_at = None
         if interview.current_position + 1 < len(turns):
             interview.current_position += 1
             interview.status = 'answering'

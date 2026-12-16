@@ -323,6 +323,12 @@ export interface ApiInterview {
       keyPoints: string[];
       referenceSummary: string;
       recordId: string;
+      followUp?: {
+        action: 'deepen' | 'simplify';
+        question: string;
+        answer?: string;
+        feedback?: string;
+      };
     } | null;
   }>;
   summary: { questionCount: number; averageScore: number; keyPoints: string[] } | null;
@@ -348,11 +354,16 @@ export const api = {
     });
   },
 
-  answerInterview(conversationId: string, turnId: string, answer: string): Promise<{ data: ApiInterview }> {
+  answerInterview(
+    conversationId: string,
+    turnId: string,
+    answer: string,
+    followUp = false,
+  ): Promise<{ data: ApiInterview }> {
     return request(`${BASE}/conversations/${conversationId}/interview/answers`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ turn_id: turnId, answer }),
+      body: JSON.stringify({ turn_id: turnId, answer, follow_up: followUp }),
     });
   },
 
