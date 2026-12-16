@@ -50,13 +50,23 @@ def _grading_active(turn):
     return bool(turn.grading_token and turn.grading_expires_at and turn.grading_expires_at > _utcnow())
 
 
+def _visible_evaluation(interview, turn):
+    evaluation = turn.evaluation
+    follow = (evaluation or {}).get("follow_up")
+    if (interview.status == "reviewing" and turn.position == interview.current_position
+            and follow and not follow.get("answer")):
+        # 追问还在等待作答。原始点评保留在数据库，刷新或重试也不会提前拿到参考要点。
+        return {**evaluation, "feedback": "", "reference_summary": "", "key_points": []}
+    return evaluation
+
+
 def _result(interview, turns):
     return InterviewResult(
         id=interview.id, conversation_id=interview.conversation_id,
         status=interview.status, current_position=interview.current_position,
         turns=[TurnResult(
             id=t.id, position=t.position, question=t.question, category=t.category,
-            difficulty=t.difficulty, user_answer=t.user_answer, evaluation=t.evaluation,
+            difficulty=t.difficulty, user_answer=t.user_answer, evaluation=_visible_evaluation(interview, t),
             grading=_grading_active(t),
         ) for t in turns],
         summary=interview.summary, created_at=_iso_datetime(interview.created_at),
@@ -144,7 +154,10 @@ async def answer_interview(conversation_id: str, user_id: str, request: Intervie
         turn.grading_expires_at = _utcnow() + timedelta(seconds=GRADING_LEASE_SECONDS)
         question = turn.question
         if request.follow_up:
-            question = f"原题：{turn.question}\n只点评本次追问的回答：{follow['question']}"
+            question = (
+                f"原题：{turn.question}\n先前作答：{turn.user_answer}\n"
+                f"仅针对本次追问点评补充回答：{follow['question']}"
+            )
         snapshot = (question, turn.reference_answer, turn.keywords)
         # 短事务占位后释放全部连接和行锁，外部模型调用不占数据库事务。
         await session.commit()

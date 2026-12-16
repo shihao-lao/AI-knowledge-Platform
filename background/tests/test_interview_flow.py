@@ -38,18 +38,39 @@ async def test_follow_up_is_recoverable_and_never_double_counts(client, database
     await http.post(PATH + '/answers', json=main)
     current = (await http.get(PATH)).json()['data']['turns'][0]['evaluation']
     assert current['follow_up']['action'] == action
+    assert not current['feedback'] and not current['reference_summary'] and not current['key_points']
+    assert (await http.post(PATH + '/answers', json=main)).json()['data']['turns'][0]['evaluation'] == current
     evaluator.side_effect = RuntimeError('offline')
     assert (await http.post(PATH + '/answers', json=extra)).status_code == 503
     evaluator.side_effect = None
     response = await http.post(PATH + '/answers', json=extra)
     assert response.status_code == 200
     assert '举个例子' in evaluator.await_args.args[0]
+    assert '主回答' in evaluator.await_args.args[0]
+    assert response.json()['data']['turns'][0]['evaluation']['reference_summary'] == '要点'
     assert (await http.post(PATH + '/answers', json=extra)).json() == response.json()
     assert (await http.get(PATH)).json() == response.json()
     assert evaluator.await_count == 3
     assert (await practice_service.get_practice_stats('owner', 'kb')).total == 1
     assert (await http.post(PATH + '/next', json={'turn_id': turn_id})).status_code == 200
     assert (await http.post(PATH + '/answers', json={**extra, 'answer': '更改'})).status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_skip_follow_up_reveals_review_and_closes_answer_window(client):
+    http, _, evaluator = client
+    state = await start(http)
+    turn_id = state['turns'][0]['id']
+    evaluator.return_value = AnswerEvaluation(
+        score=45, feedback='已点评', key_points=['要点'], reference_summary='完整摘要',
+        follow_up={'action': 'simplify', 'question': '换个例子？'},
+    )
+    await http.post(PATH + '/answers', json={'turn_id': turn_id, 'answer': '主回答'})
+    result = await http.post(PATH + '/next', json={'turn_id': turn_id})
+    review = result.json()['data']['turns'][0]['evaluation']
+    assert review['feedback'] == '已点评' and review['reference_summary'] == '完整摘要'
+    late = await http.post(PATH + '/answers', json={'turn_id': turn_id, 'answer': '迟到回答', 'follow_up': True})
+    assert late.status_code == 409 and evaluator.await_count == 1
 
 
 @pytest_asyncio.fixture
