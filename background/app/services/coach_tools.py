@@ -58,7 +58,7 @@ class CoachTools:
         }
         if enable_search:
             self.allowed["search_knowledge"] = Tool(
-                "检索知识库", "按知识点查文档和题库资料，文档带本轮引用编号。可换关键词补查。",
+                "检索知识库", "按知识点查文档和题库资料，文档带本轮引用编号。自动判断资料是否足够并按需补查。",
                 SearchArgs, self._search,
             )
             self.allowed["find_questions"] = Tool(

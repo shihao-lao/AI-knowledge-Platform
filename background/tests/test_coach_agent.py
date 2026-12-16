@@ -25,7 +25,8 @@ def call(name, args="{}", call_id="call1"):
     return {"id": call_id, "type": "function", "function": {"name": name, "arguments": args}}
 
 
-def mock_model(monkeypatch, plans, *, answer="建议复习闭包 [2]", finish="stop"):
+def mock_model(monkeypatch, plans, *, answer="建议复习闭包 [2]", finish="stop",
+               review='{"sufficient":true}'):
     requests = []
 
     def respond(request):
@@ -33,13 +34,14 @@ def mock_model(monkeypatch, plans, *, answer="建议复习闭包 [2]", finish="s
         requests.append(body)
         base = {"id": "result", "model": "model", "created": 0}
         if not body.get("stream"):
-            calls = plans.pop(0)
+            is_review = "tools" not in body
+            calls = [] if is_review else plans.pop(0)
             if isinstance(calls, int):
                 return httpx.Response(calls, json={"error": {"message": "private-test"}})
             return httpx.Response(200, json={
                 **base, "object": "chat.completion",
                 "choices": [{"index": 0, "finish_reason": "tool_calls" if calls else "stop",
-                             "message": {"role": "assistant", "content": "私有中间输出",
+                             "message": {"role": "assistant", "content": review if is_review else "私有中间输出",
                                          "tool_calls": calls}}],
             })
         assert "tools" not in body
@@ -110,11 +112,54 @@ async def test_coach_uses_feedback_then_searches_and_commits_verified_citations(
     feedback = requests[1]["messages"][-1]
     assert feedback["tool_call_id"] == "call1" and "遗漏词法作用域" in feedback["content"]
     retrieve.assert_awaited_once_with("词法作用域", "kb", "owner")
+    assert json.loads(requests[2]["messages"][1]["content"])["original"] == "词法作用域"
     async with database() as session:
         replies = (await session.scalars(select(Message).where(Message.role == "assistant"))).all()
         assert len(replies) == 1 and replies[0].content == "建议复习闭包 [2]"
         assert json.loads(replies[0].citations) == events[-2]["citations"]
         assert (await session.get(Conversation, "conv")).message_count == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("empty", [True, False])
+async def test_agentic_search_rewrites_once_within_budget_and_preserves_citations(monkeypatch, empty):
+    requests = mock_model(monkeypatch, [[
+        call("search_knowledge", '{"query":"闭包"}'),
+        call("find_questions", "{}", "call2"),
+    ]], review='{"sufficient":false,"query":"词法作用域"}')
+    first = RetrievalResult(id="a", content="闭包定义", metadata={"type": "doc"})
+    extra = RetrievalResult(id="b", content="词法作用域", metadata={"type": "doc"})
+    retrieve = AsyncMock(side_effect=[[] if empty else [first], [first, extra]])
+    monkeypatch.setattr(coach_tools.retrieval_service, "retrieve", retrieve)
+    monkeypatch.setattr(coach_tools, "get_questions_by_knowledge", AsyncMock(return_value=[]))
+    tools = CoachTools("owner", "kb", True)
+    events = [x async for x in coach_service.run_coach(CONFIG, tools, [], "闭包如何访问变量")]
+    assert [c.args for c in retrieve.await_args_list] == [("闭包", "kb", "owner"), ("词法作用域", "kb", "owner")]
+    assert tools.documents == [first, extra]
+    assert [e["id"] for e in events if isinstance(e, dict)] == [1, 1, 2, 2, 3, 3]
+    assert events[2]["label"] == "改写问题并补查资料"
+    assert len(requests) == 3
+    messages = [m for m in requests[-1]["messages"] if m["role"] == "tool"]
+    assert [m["tool_call_id"] for m in messages] == ["call1", "call2"]
+    rows = json.loads(messages[0]["content"])["supplement"]["results"]
+    assert [row["citation"] for row in rows] == ["[1]", "[2]"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("review", [
+    "bad-json", '{"sufficient":false,"query":" JS  "}',
+    '{"sufficient":false,"query":"other","user_id":"other"}',
+    '{"sufficient":"false","query":"other"}',
+])
+async def test_invalid_or_duplicate_rewrites_keep_first_result(monkeypatch, review):
+    requests = mock_model(monkeypatch, [[call("search_knowledge", '{"query":"js"}')], []], review=review)
+    retrieve = AsyncMock(return_value=[RetrievalResult(id="a", content="可用资料")])
+    monkeypatch.setattr(coach_tools.retrieval_service, "retrieve", retrieve)
+    tools = CoachTools("owner", "kb", True)
+    events = [x async for x in coach_service.run_coach(CONFIG, tools, [], "查资料")]
+    retrieve.assert_awaited_once_with("js", "kb", "owner")
+    assert "可用资料" in requests[-1]["messages"][-1]["content"]
+    assert isinstance(events[-1], str)
 
 
 @pytest.mark.asyncio
