@@ -97,13 +97,13 @@ export default function InterviewPanel({ conversationId }: { conversationId: str
   const finished = interview?.turns.filter((item) => item.evaluation).length ?? 0;
 
   return (
-    <div style={{ padding: 24, overflowY: 'auto', flex: 1 }}>
+    <div className="interview-stage">
       <Space direction="vertical" size="large" style={{ width: '100%' }}>
         {error && <Alert type="error" showIcon message={error} />}
         {!interview ? (
           <Card title="开始模拟面试">
             <Typography.Paragraph>
-              从当前知识库题库选题，逐题作答并评分。进度自动保存，可从历史对话继续。
+              按你的回答深入追问或降低难度，每题最多追问一次。进度自动保存，可从历史对话继续。
             </Typography.Paragraph>
             <Space wrap>
               <InputNumber

@@ -1,7 +1,18 @@
 'use client';
 
-import { App, Select, Space, Typography } from 'antd';
-import { DeleteOutlined } from '@ant-design/icons';
+import { App, Select } from 'antd';
+import {
+  DeleteOutlined,
+  PlusOutlined,
+  BookOutlined,
+  MessageOutlined,
+  BarChartOutlined,
+  ReadOutlined,
+  FileTextOutlined,
+  AudioOutlined,
+  BulbOutlined,
+  SearchOutlined,
+} from '@ant-design/icons';
 import { useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import type { ChatMode, Message } from '@/types';
@@ -12,6 +23,14 @@ import { api, type ApiKnowledge, type ApiConversation, type ApiUser } from '@/li
 import ChatMessageList from './components/ChatMessageList';
 import ChatInputArea from './components/ChatInputArea';
 import InterviewPanel from './components/InterviewPanel';
+
+import './coach.css';
+
+const modes = [
+  { id: 'coach', label: '复习教练', icon: <BulbOutlined /> },
+  { id: 'question', label: '知识问答', icon: <SearchOutlined /> },
+  { id: 'interview', label: '模拟面试', icon: <AudioOutlined /> },
+] as const;
 
 export default function ChatConversationPage() {
   const router = useRouter();
@@ -37,6 +56,8 @@ export default function ChatConversationPage() {
       : (kbConversations[0]?.id ?? '');
   const activeConversation = kbConversations.find((chat) => chat.id === activeConversationId);
 
+  const [readyId, setReadyId] = useState('');
+  const [historyError, setHistoryError] = useState(false);
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
   const [chatMode, setChatMode] = useState<ChatMode>('coach');
@@ -80,9 +101,12 @@ export default function ChatConversationPage() {
   };
 
   // 获取消息列表
-  const fetchMessages = async (conversationId: string) => {
+  const fetchMessages = async (conversationId: string, cancelled: () => boolean) => {
+    setReadyId('');
+    setHistoryError(false);
     try {
       const result = await api.listMessages(conversationId);
+      if (cancelled()) return;
       setMessages(
         result.data.map((m) => ({
           id: m.id,
@@ -93,7 +117,10 @@ export default function ChatConversationPage() {
         })),
       );
     } catch (error) {
+      if (!cancelled()) setHistoryError(true);
       console.error('获取消息失败:', error);
+    } finally {
+      if (!cancelled()) setReadyId(conversationId);
     }
   };
 
@@ -117,8 +144,12 @@ export default function ChatConversationPage() {
   }, [kbIdParam, knowledgeBases, router]);
 
   useEffect(() => {
+    let cancelled = false;
     if (activeConversationId) {
-      fetchMessages(activeConversationId);
+      fetchMessages(activeConversationId, () => cancelled);
+      return () => {
+        cancelled = true;
+      };
     } else {
       setMessages([]);
     }
@@ -194,8 +225,8 @@ export default function ChatConversationPage() {
     );
   };
 
-  const sendMessage = () => {
-    const question = input.trim();
+  const sendMessage = (draft = input) => {
+    const question = draft.trim();
     if (!question || loading || sending) return;
     setInput('');
     setSending(true);
@@ -267,7 +298,7 @@ export default function ChatConversationPage() {
 
   return (
     <HubShell>
-      <aside className="hub-sidebar" id="app-sidebar">
+      <aside className="hub-sidebar coach-nav" id="app-sidebar">
         <div className="hub-brand">
           <span className="hub-brand__mark">知</span>
           <span>知识中枢</span>
@@ -275,23 +306,23 @@ export default function ChatConversationPage() {
 
         <nav className="hub-nav">
           <button type="button" className="hub-nav__item" onClick={goToKnowledge}>
-            <span>📚</span>
+            <BookOutlined />
             <span>知识库</span>
           </button>
           <button type="button" className="hub-nav__item is-active">
-            <span>💬</span>
+            <MessageOutlined />
             <span>AI 对话</span>
           </button>
           <button type="button" className="hub-nav__item" onClick={goToStatistics}>
-            <span>📊</span>
-            <span>引用统计</span>
+            <BarChartOutlined />
+            <span>学习统计</span>
           </button>
           <button type="button" className="hub-nav__item" onClick={() => router.push(questionsPath(activeKbId))}>
-            <span>❓</span>
+            <ReadOutlined />
             <span>面试题库</span>
           </button>
           <button type="button" className="hub-nav__item" onClick={() => router.push(resumesPath())}>
-            <span>📄</span>
+            <FileTextOutlined />
             <span>简历分析</span>
           </button>
         </nav>
@@ -305,7 +336,7 @@ export default function ChatConversationPage() {
             kbConversations.map((chat) => (
               <div key={chat.id} className={`hub-chat-record ${activeConversationId === chat.id ? 'is-active' : ''}`}>
                 <button type="button" className="hub-chat-record__btn" onClick={() => openConversation(chat.id)}>
-                  <span>💬</span>
+                  <MessageOutlined />
                   <span>
                     <strong>{chat.title}</strong>
                     <small>{chat.messageCount} 条消息 · 当前知识库</small>
@@ -313,6 +344,7 @@ export default function ChatConversationPage() {
                 </button>
                 <button
                   type="button"
+                  aria-label={`删除对话 ${chat.title}`}
                   className="hub-chat-record__delete"
                   onClick={(e) => {
                     e.stopPropagation();
@@ -336,13 +368,8 @@ export default function ChatConversationPage() {
         </div>
 
         <div className="hub-sidebar__bottom">
-          <button
-            type="button"
-            className="ant-btn ant-btn-primary ant-btn-block"
-            onClick={createNewConversation}
-            disabled={loading}
-          >
-            新建对话
+          <button type="button" className="coach-create" onClick={createNewConversation} disabled={loading}>
+            <PlusOutlined /> 新建对话
           </button>
         </div>
       </aside>
@@ -350,48 +377,60 @@ export default function ChatConversationPage() {
       <main className="hub-main">
         <section className="chat-workspace">
           <div className="chat-main">
-            <div className="chat-head">
-              <div>
-                <Typography.Title level={2}>{activeConversation?.title || 'AI 对话'}</Typography.Title>
-                <Typography.Text type="secondary">当前问答范围：{activeKb?.name}</Typography.Text>
+            <header className="coach-header">
+              <h1 title={activeConversation?.title}>{activeConversation?.title || 'AI 对话'}</h1>
+              <div className="coach-modes" role="group" aria-label="对话模式">
+                {modes.map((m) => (
+                  <button
+                    type="button"
+                    key={m.id}
+                    aria-pressed={chatMode === m.id}
+                    disabled={sending || !activeConversationId}
+                    onClick={() => setChatMode(m.id)}
+                  >
+                    {m.icon}
+                    {m.label}
+                  </button>
+                ))}
               </div>
-              <Space wrap>
-                <Select<ChatMode>
-                  aria-label="对话模式"
-                  value={chatMode}
-                  disabled={sending || !activeConversationId}
-                  onChange={(m) => setChatMode(m)}
-                  style={{ width: 130 }}
-                  options={[
-                    { value: 'coach', label: '复习教练' },
-                    { value: 'question', label: '💬 知识问答' },
-                    { value: 'interview', label: '🎤 模拟面试' },
-                  ]}
-                />
-                <Select
-                  value={activeKbId}
-                  onChange={(kbId) => {
-                    router.push(chatPath(kbId));
-                  }}
-                  options={knowledgeBases.map((kb) => ({ value: kb.id, label: kb.name }))}
-                />
-              </Space>
-            </div>
+              <Select
+                aria-label="当前知识库"
+                value={activeKbId}
+                onChange={(kbId) => {
+                  router.push(chatPath(kbId));
+                }}
+                options={knowledgeBases.map((kb) => ({ value: kb.id, label: kb.name }))}
+              />
+            </header>
             {chatMode === 'interview' && activeConversationId ? (
               <InterviewPanel key={activeConversationId} conversationId={activeConversationId} />
             ) : (
               <>
-                <ChatMessageList
-                  messages={messages}
-                  userAvatar={me?.avatar}
-                  onCitationOpen={goToKnowledge}
-                  onRetry={retryMessage}
-                  retryDisabled={loading || sending}
-                />
+                {!activeConversationId || readyId !== activeConversationId ? (
+                  <div className="coach-loading" role="status">
+                    正在加载对话…
+                  </div>
+                ) : historyError ? (
+                  <div className="coach-loading" role="alert">
+                    对话加载失败 <button onClick={() => window.location.reload()}>重新加载</button>
+                  </div>
+                ) : (
+                  <ChatMessageList
+                    coach={chatMode === 'coach'}
+                    onSuggest={(q) => setInput(q)}
+                    onStats={goToStatistics}
+                    messages={messages}
+                    userAvatar={me?.avatar}
+                    onCitationOpen={goToKnowledge}
+                    onRetry={retryMessage}
+                    retryDisabled={loading || sending}
+                  />
+                )}
                 <ChatInputArea
                   value={input}
                   onChange={setInput}
-                  onSend={sendMessage}
+                  onSend={() => sendMessage()}
+                  disabled={loading || !activeConversationId || readyId !== activeConversationId || historyError}
                   sending={sending}
                   coach={chatMode === 'coach'}
                 />
