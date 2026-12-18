@@ -26,6 +26,8 @@ async def get_questions_by_knowledge(
     category: Optional[str] = None,
     difficulty: Optional[str] = None,
     keyword: Optional[str] = None,
+    *,
+    limit: int | None = None,
 ) -> List[QuestionResponse]:
     """获取知识库的题目列表。"""
     async with get_session_context() as session:
@@ -52,6 +54,8 @@ async def get_questions_by_knowledge(
             query = query.where(Question.question.ilike(f"%{keyword}%"))
 
         query = query.order_by(Question.created_at.desc())
+        if limit is not None:
+            query = query.limit(limit)
 
         result = await session.execute(query)
         questions = result.scalars().all()

@@ -1,4 +1,4 @@
-import type { StructuredResume } from '@/types';
+import type { Citation, StructuredResume } from '@/types';
 import type { DocumentIndexStatus } from '@/lib/document-status';
 
 export interface ApiDocumentUpload {
@@ -138,13 +138,7 @@ export interface ApiMessage {
   conversationId: string;
   role: 'user' | 'assistant' | 'system';
   content: string;
-  citations: Array<{
-    documentId: string;
-    documentTitle: string;
-    chunkIndex: number;
-    preview: string;
-    confidenceScore: number;
-  }>;
+  citations: Citation[];
   createdAt: string;
 }
 
@@ -202,6 +196,14 @@ export interface PracticeStats {
   minScore: number;
   byCategory: Array<{ key: string; count: number; averageScore: number }>;
   byDifficulty: Array<{ key: string; count: number; averageScore: number }>;
+  memory: Array<{
+    questionId: string;
+    question: string;
+    category: string;
+    attempts: number;
+    recentScores: number[];
+    status: 'mastered' | 'repeated_errors' | 'learning';
+  }>;
   recent: Array<{
     id: string;
     score: number;
@@ -329,6 +331,12 @@ export interface ApiInterview {
       keyPoints: string[];
       referenceSummary: string;
       recordId: string;
+      followUp?: {
+        action: 'deepen' | 'simplify';
+        question: string;
+        answer?: string;
+        feedback?: string;
+      };
     } | null;
   }>;
   summary: { questionCount: number; averageScore: number; keyPoints: string[] } | null;
@@ -354,11 +362,16 @@ export const api = {
     });
   },
 
-  answerInterview(conversationId: string, turnId: string, answer: string): Promise<{ data: ApiInterview }> {
+  answerInterview(
+    conversationId: string,
+    turnId: string,
+    answer: string,
+    followUp = false,
+  ): Promise<{ data: ApiInterview }> {
     return request(`${BASE}/conversations/${conversationId}/interview/answers`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ turn_id: turnId, answer }),
+      body: JSON.stringify({ turn_id: turnId, answer, follow_up: followUp }),
     });
   },
 

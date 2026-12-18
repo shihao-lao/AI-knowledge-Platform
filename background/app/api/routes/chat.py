@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""聊天 API：RAG 聊天（SSE 流式）。"""
+"""知识问答与复习教练共用的 SSE 入口。"""
 
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ async def chat_endpoint(
     request: ChatRequest,
     current_user: UserResponse = Depends(get_current_user_dependency),
 ) -> StreamingResponse:
-    """RAG 聊天（SSE 流式响应）。"""
+    """按模式流式返回教练步骤、回答和引用。"""
     try:
         # 验证请求参数
         if not request.conversation_id:
@@ -37,7 +37,7 @@ async def chat_endpoint(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="问题过长",
             )
-        if request.mode not in ["question", "interview"]:
+        if request.mode not in ["question", "coach", "interview"]:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="mode 不合法",

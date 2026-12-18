@@ -50,13 +50,23 @@ def _grading_active(turn):
     return bool(turn.grading_token and turn.grading_expires_at and turn.grading_expires_at > _utcnow())
 
 
+def _visible_evaluation(interview, turn):
+    evaluation = turn.evaluation
+    follow = (evaluation or {}).get("follow_up")
+    if (interview.status == "reviewing" and turn.position == interview.current_position
+            and follow and not follow.get("answer")):
+        # 追问还在等待作答。原始点评保留在数据库，刷新或重试也不会提前拿到参考要点。
+        return {**evaluation, "feedback": "", "reference_summary": "", "key_points": []}
+    return evaluation
+
+
 def _result(interview, turns):
     return InterviewResult(
         id=interview.id, conversation_id=interview.conversation_id,
         status=interview.status, current_position=interview.current_position,
         turns=[TurnResult(
             id=t.id, position=t.position, question=t.question, category=t.category,
-            difficulty=t.difficulty, user_answer=t.user_answer, evaluation=t.evaluation,
+            difficulty=t.difficulty, user_answer=t.user_answer, evaluation=_visible_evaluation(interview, t),
             grading=_grading_active(t),
         ) for t in turns],
         summary=interview.summary, created_at=_iso_datetime(interview.created_at),
@@ -124,11 +134,16 @@ async def answer_interview(conversation_id: str, user_id: str, request: Intervie
         turn = next((t for t in turns if t.id == request.turn_id), None)
         if turn is None:
             raise InterviewConflict('题目不属于本场面试')
-        if turn.evaluation is not None:
-            if turn.user_answer != request.answer:
+        follow = (turn.evaluation or {}).get('follow_up')
+        if request.follow_up and not follow:
+            raise InterviewConflict('当前题目没有追问')
+        previous = follow.get('answer') if request.follow_up else turn.user_answer
+        if previous is not None:
+            if previous != request.answer:
                 raise InterviewConflict('此题已评分，不能覆盖原作答')
             return _result(interview, turns)
-        if interview.status != 'answering' or turn.position != interview.current_position:
+        expected_status = 'reviewing' if request.follow_up else 'answering'
+        if interview.status != expected_status or turn.position != interview.current_position:
             raise InterviewConflict('请按当前面试进度作答')
         if turn.question_id is None:
             raise InterviewConflict('当前题目已被删除，请新建对话重新开始面试')
@@ -137,7 +152,13 @@ async def answer_interview(conversation_id: str, user_id: str, request: Intervie
         token = str(uuid.uuid4())
         turn.grading_token = token
         turn.grading_expires_at = _utcnow() + timedelta(seconds=GRADING_LEASE_SECONDS)
-        snapshot = (turn.question, turn.reference_answer, turn.keywords)
+        question = turn.question
+        if request.follow_up:
+            question = (
+                f"原题：{turn.question}\n先前作答：{turn.user_answer}\n"
+                f"仅针对本次追问点评补充回答：{follow['question']}"
+            )
+        snapshot = (question, turn.reference_answer, turn.keywords)
         # 短事务占位后释放全部连接和行锁，外部模型调用不占数据库事务。
         await session.commit()
 
@@ -149,14 +170,20 @@ async def answer_interview(conversation_id: str, user_id: str, request: Intervie
             turn = next(t for t in turns if t.id == request.turn_id)
             if turn.grading_token != token:
                 raise InterviewConflict('评分请求已过期，请刷新当前进度')
-            record = PracticeRecord(
-                question_id=turn.question_id, user_id=user_id, mode='mock',
-                user_answer=request.answer, score=evaluation.score, feedback=evaluation.feedback,
-            )
-            session.add(record)
-            await session.flush()
-            turn.user_answer = request.answer
-            turn.evaluation = {**evaluation.model_dump(), 'record_id': record.id}
+            if request.follow_up:
+                # 整体替换 JSON，确保 ORM 能检测到嵌套字段变更。追问不重复计分。
+                turn.evaluation = {**turn.evaluation, 'follow_up': {
+                    **follow, 'answer': request.answer, 'feedback': evaluation.feedback,
+                }}
+            else:
+                record = PracticeRecord(
+                    question_id=turn.question_id, user_id=user_id, mode='mock',
+                    user_answer=request.answer, score=evaluation.score, feedback=evaluation.feedback,
+                )
+                session.add(record)
+                await session.flush()
+                turn.user_answer = request.answer
+                turn.evaluation = {**evaluation.model_dump(exclude_none=True), 'record_id': record.id}
             turn.grading_token = None
             turn.grading_expires_at = None
             interview.status = 'reviewing'
@@ -189,6 +216,11 @@ async def next_question(conversation_id: str, user_id: str, turn_id: str):
             return _result(interview, turns)
         if turn.position != interview.current_position or turn.evaluation is None:
             raise InterviewConflict('请先完成当前题目的作答和评分')
+        if _grading_active(turn):
+            raise InterviewConflict('追问正在点评，请稍后继续')
+        # 已过期的追问即使稍后返回也不能改写已翻页的题目。
+        turn.grading_token = None
+        turn.grading_expires_at = None
         if interview.current_position + 1 < len(turns):
             interview.current_position += 1
             interview.status = 'answering'

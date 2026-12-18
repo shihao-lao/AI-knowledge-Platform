@@ -1,0 +1,362 @@
+.hub-mobile-bar .hub-brand {
+  color: white;
+}
+.coach-nav {
+  gap: 16px;
+}
+.coach-nav .hub-nav {
+  gap: 3px;
+}
+.coach-nav .hub-nav__item {
+  font: inherit;
+  font-size: 14px;
+  gap: 13px;
+}
+.coach-nav .hub-nav__item .anticon {
+  font-size: 17px;
+}
+.coach-nav .is-active .anticon {
+  color: #ffbe69;
+}
+.coach-nav .hub-chat-record__btn {
+  font-size: 14px;
+}
+.coach-nav .hub-chat-record__btn small {
+  color: #c8bfba;
+}
+.coach-nav .hub-chat-record__delete:focus-visible {
+  opacity: 1;
+}
+.coach-create,
+.coach-modes button,
+.coach-ideas button,
+.coach-stats {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  cursor: pointer;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  transition:
+    background 0.18s,
+    color 0.18s;
+}
+.coach-create {
+  height: 42px;
+  border-radius: 10px;
+  background: #ffbb61;
+  color: #392006;
+  font-weight: 600;
+}
+.coach-create:hover {
+  background: #ffcf8f;
+}
+.chat-workspace,
+.chat-workspace .chat-main {
+  flex: 1;
+  gap: 0;
+  background: var(--color-surface);
+  color: var(--color-text);
+  --ink: #a64e08;
+}
+.coach-header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 16px;
+  padding: 16px 3%;
+  border-bottom: 1px solid var(--color-border);
+}
+.coach-header h1 {
+  font-size: 17px;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.coach-header .ant-select {
+  justify-self: end;
+  width: min(100%, 180px);
+}
+.coach-modes {
+  display: flex;
+  padding: 4px;
+  background: var(--color-surface-subtle);
+  border-radius: 12px;
+}
+.coach-modes button {
+  flex: 1;
+  white-space: nowrap;
+  padding: 0 15px;
+  height: 36px;
+  border-radius: 9px;
+  color: var(--color-text-secondary);
+  font-size: 14px;
+}
+.coach-modes button:hover,
+.coach-stats:hover {
+  color: var(--ink);
+}
+.coach-modes button[aria-pressed='true'] {
+  color: var(--ink);
+  background: var(--color-surface);
+  font-weight: 600;
+  box-shadow: 0 2px 5px #40251114;
+}
+.coach-intro,
+.coach-loading {
+  flex: 1;
+  display: flex;
+  overflow: auto;
+  padding: 24px;
+  text-align: center;
+}
+.coach-intro section,
+.coach-loading {
+  margin: auto;
+}
+.coach-mark {
+  width: 76px;
+  color: var(--color-primary);
+}
+.coach-intro h2 {
+  margin: 16px 0 8px;
+  font-size: 32px;
+  line-height: 1.4;
+}
+.coach-intro p {
+  font-size: 15px;
+  color: var(--color-text-secondary);
+  margin: 0;
+}
+.coach-ideas {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 12px;
+  margin: 30px auto 20px;
+}
+.coach-ideas button {
+  font-size: 14px;
+  height: 48px;
+  padding: 0 16px;
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+}
+.coach-ideas button:hover {
+  background: var(--chat-user-bg);
+  border-color: var(--color-primary);
+}
+.coach-ideas .anticon:first-child {
+  color: var(--ink);
+  font-size: 17px;
+}
+.coach-ideas .anticon:last-child {
+  color: var(--color-muted);
+  font-size: 12px;
+  margin-left: 6px;
+}
+.coach-stats {
+  margin: auto;
+  color: var(--color-text-secondary);
+  font-size: 13px;
+  min-height: 40px;
+}
+.chat-main .composer-wrap {
+  width: min(100%, 836px);
+  margin: 0 auto;
+  background: transparent;
+  padding: 14px 24px 22px;
+}
+.chat-main .composer {
+  margin: 0;
+  padding: 16px 16px 14px;
+  align-items: flex-end;
+  border-radius: 18px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border-strong);
+  box-shadow: 0 6px 24px #3923110d;
+}
+.chat-main .composer:focus-within {
+  border-color: var(--color-primary);
+  box-shadow: 0 6px 24px #b46b1114;
+}
+.chat-main .composer textarea.ant-input {
+  background: transparent;
+  color: var(--color-text);
+  font-size: 16px;
+}
+.chat-main .composer textarea::placeholder {
+  color: var(--color-muted);
+}
+.chat-main .composer__send.ant-btn {
+  width: 38px;
+  height: 38px;
+  background: var(--ink);
+  color: var(--color-surface);
+}
+.chat-main .composer__send.ant-btn:disabled {
+  background: var(--color-surface-subtle);
+  color: var(--color-muted);
+}
+.chat-main .composer__hint {
+  display: flex;
+  justify-content: space-between;
+  color: var(--color-muted);
+  font-size: 12px;
+  margin-top: 10px;
+}
+.chat-main .chat-msg-list {
+  width: min(100%, 836px);
+}
+.chat-main .chat-msg__body {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.chat-main .chat-msg.is-ai .chat-msg__bubble {
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  line-height: 1.85;
+}
+.chat-main .chat-msg.is-ai .chat-msg__avatar {
+  background: var(--chat-user-bg);
+  color: var(--ink);
+}
+.coach-steps {
+  margin-bottom: 12px;
+}
+.coach-steps .anticon-check-circle {
+  color: var(--color-success);
+}
+.chat-main .chat-msg__citations {
+  font-size: 13px;
+  align-items: center;
+  color: var(--color-text-secondary);
+}
+.chat-main .citation-chip {
+  max-width: 100%;
+}
+.chat-main .citation-chip__btn {
+  max-width: 100%;
+}
+.chat-main .citation-chip__tag {
+  white-space: normal;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.chat-main > .interview-stage {
+  flex: 1;
+  overflow: auto;
+  padding: 32px 20px;
+  background: var(--color-bg);
+}
+.interview-stage > .ant-space {
+  max-width: 780px;
+  margin: auto;
+  display: flex;
+}
+.interview-stage .ant-card {
+  border-radius: 16px;
+}
+.interview-stage .ant-card-head {
+  font-size: 19px;
+}
+.interview-stage .ant-card .ant-btn {
+  min-height: 40px;
+}
+.interview-stage .ant-card textarea {
+  font-size: 16px;
+}
+.interview-stage .ant-progress {
+  display: flex;
+  align-items: center;
+}
+.interview-stage .ant-progress-text {
+  min-width: 118px;
+}
+.chat-main button:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+@media (prefers-color-scheme: dark) {
+  .chat-workspace .chat-main {
+    --ink: #ffc473;
+  }
+}
+@media (max-width: 1050px) {
+  .coach-modes button {
+    padding: 0 10px;
+  }
+}
+@media (max-width: 760px) {
+  .coach-header {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    padding: 12px 16px;
+    gap: 10px;
+  }
+  .coach-modes {
+    grid-row: 2;
+    grid-column: 1/-1;
+  }
+  .coach-modes button {
+    font-size: 13px;
+    padding: 0 2px;
+    gap: 5px;
+  }
+  .coach-nav .hub-chat-record__delete {
+    opacity: 1;
+  }
+  .coach-intro {
+    padding: 18px;
+  }
+  .coach-intro h2 {
+    font-size: 25px;
+    margin: 9px 0;
+  }
+  .coach-intro p {
+    font-size: 14px;
+  }
+  .coach-mark {
+    width: 54px;
+  }
+  .coach-ideas {
+    flex-direction: column;
+    gap: 8px;
+    margin: 18px auto 8px;
+  }
+  .coach-ideas button {
+    justify-content: flex-start;
+    height: 44px;
+  }
+  .coach-ideas .anticon:last-child {
+    margin-left: auto;
+  }
+  .chat-main .composer-wrap {
+    padding: 8px 16px max(12px, env(safe-area-inset-bottom));
+  }
+  .chat-main .composer {
+    padding: 10px 12px;
+  }
+  .coach-keys {
+    display: none;
+  }
+  .chat-main .chat-msg-list {
+    padding: 20px 14px;
+  }
+  .chat-main > .interview-stage {
+    padding: 16px 12px;
+  }
+  .interview-stage .ant-card-body {
+    padding: 16px;
+  }
+}
+@media (max-width: 355px) {
+  .coach-modes .anticon {
+    display: none;
+  }
+}

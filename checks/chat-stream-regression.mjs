@@ -10,11 +10,12 @@ const { sendChatMessage } = await import(`data:text/javascript;base64,${Buffer.f
 const encoder = new TextEncoder();
 const delta = 'data: {"type":"delta","content":"半段回答"}\n\n';
 
-async function run(chunks, readError = false) {
+async function run(chunks, readError = false, mode = 'question') {
   const events = [];
   let cancelled = false;
-  globalThis.fetch = async () =>
-    new Response(
+  globalThis.fetch = async (_url, options) => {
+    assert.equal(JSON.parse(options.body).mode, mode);
+    return new Response(
       new ReadableStream({
         pull(controller) {
           if (chunks.length) controller.enqueue(chunks.shift());
@@ -26,9 +27,11 @@ async function run(chunks, readError = false) {
         },
       }),
     );
+  };
   await sendChatMessage(
-    { conversationId: 'conv', question: '问题' },
+    { conversationId: 'conv', question: '问题', mode },
     {
+      onStep: (step) => events.push(['step', step]),
       onDelta: (content) => events.push(['delta', content]),
       onCompleted: (content, citations) => events.push(['completed', content, citations]),
       onError: (error) => events.push(['error', error]),
@@ -36,6 +39,27 @@ async function run(chunks, readError = false) {
   );
   return { events, cancelled };
 }
+
+test('coach steps stay separate from answer text and keep server citation numbers', async () => {
+  const stream =
+    'data: {"type":"step","id":1,"label":"查看练习记录","status":"running"}\n\n' +
+    'data: {"type":"step","id":1,"label":"查看练习记录","status":"completed"}\n\n' +
+    'data: {"type":"step","id":2,"label":"从题库选题","status":"failed"}\n\n' +
+    'data: {"type":"delta","content":"复习闭包 [3]"}\n\n' +
+    'data: {"type":"citations","citations":[{"index":3,"documentId":"doc"}]}\n\ndata: [DONE]\n\n';
+  const { events } = await run(
+    Array.from(encoder.encode(stream), (b) => Uint8Array.of(b)),
+    false,
+    'coach',
+  );
+  assert.deepEqual(events, [
+    ['step', { id: 1, label: '查看练习记录', status: 'running' }],
+    ['step', { id: 1, label: '查看练习记录', status: 'completed' }],
+    ['step', { id: 2, label: '从题库选题', status: 'failed' }],
+    ['delta', '复习闭包 [3]'],
+    ['completed', '复习闭包 [3]', [{ index: 3, documentId: 'doc' }]],
+  ]);
+});
 
 test('EOF without DONE retains deltas and reports interruption, never completion', async () => {
   const { events } = await run([encoder.encode(delta)]);

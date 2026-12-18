@@ -22,6 +22,11 @@ TEST_DATABASE_URL = os.environ.get(
 # 在任何应用模块导入前就固定下来
 os.environ["DATABASE_URL"] = TEST_DATABASE_URL
 os.environ["SECRET_KEY"] = "test-secret-key-for-testing-only"
+# app.main 会读取开发机的 .env。测试只用替身，避免真实调用和计费。
+for key in ("MIMO_API_KEY", "OPENAI_API_KEY", "EMBED_API_KEY", "RERANK_API_KEY"):
+    os.environ[key] = ""
+os.environ.setdefault("RERANK_ENABLED", "0")
+os.environ["VECTOR_BACKEND"] = "milvus"
 
 
 @pytest.fixture(scope="session")

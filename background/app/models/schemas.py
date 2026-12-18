@@ -22,7 +22,7 @@ class ChatRequest(BaseModel):
     conversation_id: str | None = Field(default=None, description="会话 ID")
     question: str | None = Field(default=None, description="用户问题")
     enable_search: bool = Field(default=True, description="是否启用检索")
-    mode: str = Field(default="question", description="模式：question 或 interview")
+    mode: str = Field(default="question", description="question 知识问答，coach 复习教练，interview 使用独立面试接口")
 
 
 class DocumentUploadResponse(BaseModel):
@@ -307,6 +307,15 @@ class PracticeRecordResponse(BaseModel):
     evaluated_at: str
 
 
+class QuestionMemory(BaseModel):
+    question_id: str
+    question: str
+    category: str
+    attempts: int
+    recent_scores: list[int]
+    status: Literal["mastered", "repeated_errors", "learning"]
+
+
 class PracticeStatsResponse(BaseModel):
     """练习统计响应。"""
 
@@ -321,6 +330,7 @@ class PracticeStatsResponse(BaseModel):
     by_category: List[dict[str, Any]]
     by_difficulty: List[dict[str, Any]]
     recent: List[dict[str, Any]]
+    memory: list[QuestionMemory] = Field(default_factory=list)
 
 
 class ResumeCreate(BaseModel):

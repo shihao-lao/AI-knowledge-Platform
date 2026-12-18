@@ -189,11 +189,12 @@ def test_table_structure():
         'chunks': 6,
         'conversations': 7,
         'messages': 6,
-        'questions': 10,
+        'questions': 11,
         'practice_records': 8,
         'resumes': 9,
     }
 
+    assert 'deleted_at' in tables['questions'].columns
     for table_name, expected_cols in table_info.items():
         table = tables[table_name]
         actual_cols = len(table.columns)

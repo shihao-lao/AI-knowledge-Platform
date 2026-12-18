@@ -4,7 +4,9 @@ from sqlalchemy import select, func
 from app.infrastructure.database.models import Knowledge, PracticeRecord, Question
 from app.infrastructure.database.session import get_session_context
 from app.infrastructure.llm.evaluation import evaluate as _evaluate_answer_with_llm
-from app.models.schemas import PracticeEvaluateResponse, PracticeStatsResponse, PracticeRecordResponse
+from app.models.schemas import (
+    PracticeEvaluateResponse, PracticeRecordResponse, PracticeStatsResponse, QuestionMemory,
+)
 
 
 async def evaluate_response(question: str, reference: str, answer: str, keywords: list[str], user_id: str):
@@ -43,6 +45,39 @@ async def evaluate_answer(question_id: str, user_id: str, user_answer: str) -> P
         )
 
 
+async def _learning_memory(session, scoped) -> list[QuestionMemory]:
+    """从持久化成绩还原每道在用题的轨迹。先按归属过滤，再在每道题内排名。"""
+    key = PracticeRecord.question_id
+    ranked = scoped(select(
+        key, PracticeRecord.score, PracticeRecord.evaluated_at,
+        func.count().over(partition_by=key).label("attempts"),
+        func.row_number().over(
+            partition_by=key, order_by=(PracticeRecord.evaluated_at.desc(), PracticeRecord.id.desc())
+        ).label("rn"),
+    )).where(Question.deleted_at.is_(None)).subquery()
+    rows = await session.execute(
+        select(ranked, Question.question, Question.category)
+        .join(Question, Question.id == ranked.c.question_id)
+        .where(ranked.c.rn <= 3)
+        .order_by(ranked.c.evaluated_at.desc(), ranked.c.question_id, ranked.c.rn)
+    )
+    memory: dict[str, QuestionMemory] = {}
+    for row in rows:
+        if row.rn == 1:
+            memory[row.question_id] = QuestionMemory(
+                question_id=row.question_id, question=row.question, category=row.category,
+                attempts=row.attempts, recent_scores=[], status="learning",
+            )
+        memory[row.question_id].recent_scores.insert(0, row.score)
+    for item in memory.values():
+        scores = item.recent_scores
+        if len(scores) >= 2 and min(scores[-2:]) >= 80:
+            item.status = "mastered"
+        elif scores[-1] < 80 and sum(score < 60 for score in scores) >= 2:
+            item.status = "repeated_errors"
+    return list(memory.values())
+
+
 async def get_practice_stats(user_id: str, knowledge_id: str | None = None) -> PracticeStatsResponse:
     async with get_session_context() as session:
         if knowledge_id and not await session.scalar(select(Knowledge.id).where(
@@ -73,4 +108,4 @@ async def get_practice_stats(user_id: str, knowledge_id: str | None = None) -> P
             average_score=round(float(totals[1] or 0), 2), highest_score=totals[2] or 0,
             lowest_score=totals[3] or 0, max_score=totals[2] or 0, min_score=totals[3] or 0,
             by_category=await groups(Question.category), by_difficulty=await groups(Question.difficulty),
-            recent_records=recent_records, recent=recent)
+            recent_records=recent_records, recent=recent, memory=await _learning_memory(session, scoped))

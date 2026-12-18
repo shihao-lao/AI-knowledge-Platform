@@ -92,16 +92,18 @@ export default function InterviewPanel({ conversationId }: { conversationId: str
       </div>
     );
   const turn = interview?.turns[interview.currentPosition];
+  const follow = turn?.evaluation?.followUp;
+  const pendingFollow = follow && !follow.answer;
   const finished = interview?.turns.filter((item) => item.evaluation).length ?? 0;
 
   return (
-    <div style={{ padding: 24, overflowY: 'auto', flex: 1 }}>
+    <div className="interview-stage">
       <Space direction="vertical" size="large" style={{ width: '100%' }}>
         {error && <Alert type="error" showIcon message={error} />}
         {!interview ? (
           <Card title="开始模拟面试">
             <Typography.Paragraph>
-              从当前知识库题库选题，逐题作答并评分。进度自动保存，可从历史对话继续。
+              按你的回答深入追问或降低难度，每题最多追问一次。进度自动保存，可从历史对话继续。
             </Typography.Paragraph>
             <Space wrap>
               <InputNumber
@@ -177,16 +179,48 @@ export default function InterviewPanel({ conversationId }: { conversationId: str
                         你的回答：{turn.userAnswer}
                       </Typography.Paragraph>
                       <Typography.Title level={4}>评分：{turn.evaluation.score} / 100</Typography.Title>
-                      <Typography.Paragraph>{turn.evaluation.feedback}</Typography.Paragraph>
-                      <Typography.Paragraph>
-                        建议补充：{turn.evaluation.keyPoints.join('；') || '无'}
-                      </Typography.Paragraph>
-                      <Typography.Paragraph>参考要点：{turn.evaluation.referenceSummary}</Typography.Paragraph>
+                      {follow && (
+                        <Typography.Paragraph strong>
+                          {follow.action === 'deepen' ? '深入追问' : '换个简单问法'} · {follow.question}
+                        </Typography.Paragraph>
+                      )}
+                      {pendingFollow ? (
+                        <Space direction="vertical" style={{ width: '100%', marginBottom: 12 }}>
+                          <Input.TextArea
+                            aria-label="追问回答"
+                            placeholder="回答后查看点评，追问不重复计分"
+                            autoSize={{ minRows: 3, maxRows: 12 }}
+                            maxLength={20000}
+                            value={answer}
+                            onChange={(e) => setAnswer(e.target.value)}
+                            disabled={busy || grading}
+                          />
+                          <Button
+                            type="primary"
+                            loading={grading}
+                            disabled={busy || !answer.trim()}
+                            onClick={() => run(() => api.answerInterview(conversationId, turn.id, answer.trim(), true))}
+                          >
+                            提交追问回答
+                          </Button>
+                        </Space>
+                      ) : (
+                        <>
+                          {follow && <Typography.Paragraph>追问点评：{follow.feedback}</Typography.Paragraph>}
+                          <Typography.Paragraph>{turn.evaluation.feedback}</Typography.Paragraph>
+                          <Typography.Paragraph>
+                            建议补充：{turn.evaluation.keyPoints.join('；') || '无'}
+                          </Typography.Paragraph>
+                          <Typography.Paragraph>参考要点：{turn.evaluation.referenceSummary}</Typography.Paragraph>
+                        </>
+                      )}
                       <Button
-                        type="primary"
+                        type={pendingFollow ? 'default' : 'primary'}
                         loading={busy}
+                        disabled={grading}
                         onClick={() => run(() => api.nextInterviewQuestion(conversationId, turn.id))}
                       >
+                        {pendingFollow && '跳过追问，'}
                         {interview.currentPosition + 1 === interview.turns.length ? '完成面试并查看总结' : '下一题'}
                       </Button>
                     </>
@@ -218,7 +252,10 @@ export default function InterviewPanel({ conversationId }: { conversationId: str
             )}
             <Collapse
               items={interview.turns
-                .filter((item) => item.evaluation)
+                .filter(
+                  (item) =>
+                    item.evaluation && !(pendingFollow && item.id === turn?.id && interview.status === 'reviewing'),
+                )
                 .map((item) => ({
                   key: item.id,
                   label: `第 ${item.position + 1} 题 · ${item.evaluation?.score} 分 · ${item.question}`,
@@ -229,6 +266,13 @@ export default function InterviewPanel({ conversationId }: { conversationId: str
                       </Typography.Paragraph>
                       <Typography.Paragraph>{item.evaluation?.feedback}</Typography.Paragraph>
                       <Typography.Paragraph>参考要点：{item.evaluation?.referenceSummary}</Typography.Paragraph>
+                      {item.evaluation?.followUp?.answer && (
+                        <>
+                          <Typography.Paragraph>追问：{item.evaluation.followUp.question}</Typography.Paragraph>
+                          <Typography.Paragraph>补充回答：{item.evaluation.followUp.answer}</Typography.Paragraph>
+                          <Typography.Paragraph>追问点评：{item.evaluation.followUp.feedback}</Typography.Paragraph>
+                        </>
+                      )}
                     </>
                   ),
                 }))}

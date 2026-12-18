@@ -16,6 +16,8 @@ from app.core.rag.reranker import reranker
 from app.core.rag.retriever import _BM25Index
 from app.infrastructure.database.models import Chunk, Document, Knowledge, Question
 from app.infrastructure.database.session import get_session_context
+from app.infrastructure.llm import siliconflow
+from app.infrastructure.vectordb.memory_index import MemoryIndex
 from app.infrastructure.vectordb.milvus_client import MilvusManager
 from app.models.schemas import RetrievalResult
 
@@ -36,11 +38,16 @@ class RetrievalService:
         self._model = None
         self._model_lock = asyncio.Lock()
         self._manager = None
+        self._memory = MemoryIndex() if os.getenv("VECTOR_BACKEND") == "memory" else None
         self._locks = defaultdict(asyncio.Lock)
         self._indexed = {}
         # Only report availability confirmed by this process; after restart it is unknown.
         self._document_index_status = {}
-        self.model_name = os.getenv('EMBEDDING_MODEL', 'BAAI/bge-small-zh-v1.5')
+        self._remote_embed = bool(os.getenv('EMBED_API_KEY', '').strip())
+        if self._remote_embed:
+            self.model_name = os.getenv('SILICONFLOW_EMBED_MODEL') or siliconflow.EMBED_MODEL
+        else:
+            self.model_name = os.getenv('EMBEDDING_MODEL', 'BAAI/bge-small-zh-v1.5')
 
     def document_index_status(self, document_id):
         return self._document_index_status.get(document_id, 'unknown')
@@ -51,7 +58,8 @@ class RetrievalService:
                 self._document_index_status[document_id] = status
 
     def _collection(self, knowledge_id):
-        digest = hashlib.sha256(f'{knowledge_id}:{self.model_name}'.encode()).hexdigest()[:32]
+        model = f'siliconflow:{self.model_name}' if self._remote_embed else self.model_name
+        digest = hashlib.sha256(f'{knowledge_id}:{model}'.encode()).hexdigest()[:32]
         return f'kb_{digest}'
 
     def _get_manager(self):
@@ -65,6 +73,8 @@ class RetrievalService:
         return self._manager
 
     async def _embed(self, texts):
+        if self._remote_embed:
+            return await siliconflow.embed(texts, self.model_name)
         async with self._model_lock:
             if self._model is None:
                 from sentence_transformers import SentenceTransformer
@@ -94,8 +104,13 @@ class RetrievalService:
 
     async def _sync(self, knowledge_id, records):
         collection = self._collection(knowledge_id)
-        previous = self._indexed.get(collection, {})
         hashes = {key: hashlib.sha256(row.content.encode()).hexdigest() for key, row in records.items()}
+        if self._memory is not None:
+            vectors = await self._memory.prepare(collection, records, hashes, self._embed)
+            self._record_index_status(records, 'indexed')
+            return vectors
+
+        previous = self._indexed.get(collection, {})
         changed = [key for key in records if previous.get(key) != hashes[key]]
         removed = list(previous.keys() - records.keys())
         manager = self._get_manager()
@@ -181,8 +196,10 @@ class RetrievalService:
     async def _vector_recall(self, query, knowledge_id, records, limit):
         """向量召回；失败时记录降级状态并返回空列表，不向上抛异常。"""
         try:
-            await self._sync(knowledge_id, records)
+            local_vectors = await self._sync(knowledge_id, records)
             vector = (await self._embed([query]))[0]
+            if local_vectors is not None:
+                return await MemoryIndex.search(local_vectors, vector, limit)
             hits = await self._get_manager().search(self._collection(knowledge_id), vector,
                                                    top_k=limit, ids=list(records))
             return [hit['id'] for hit in hits if hit['id'] in records]

@@ -13,6 +13,7 @@ class InterviewStart(BaseModel):
 class InterviewAnswer(BaseModel):
     turn_id: str
     answer: str = Field(min_length=1, max_length=20000)
+    follow_up: bool = Field(default=False, strict=True)
 
     @field_validator('answer')
     @classmethod

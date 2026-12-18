@@ -46,12 +46,21 @@ export interface KnowledgeDocument {
 }
 
 export interface Citation {
+  index?: number;
   documentId: string;
   documentTitle: string;
   chunkIndex: number;
   preview: string;
   confidenceScore: number;
   color?: string;
+}
+
+export type ChatMode = 'coach' | 'question' | 'interview';
+
+export interface CoachStep {
+  id: number;
+  label: string;
+  status: 'running' | 'completed' | 'failed';
 }
 
 export interface Message {
@@ -61,6 +70,7 @@ export interface Message {
   citations?: Citation[];
   createdAt: string;
   streaming?: boolean;
+  steps?: CoachStep[];
   error?: string;
   retryQuestion?: string;
 }
